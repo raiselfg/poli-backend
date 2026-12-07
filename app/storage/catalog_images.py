@@ -35,6 +35,7 @@ def encode_catalog_variants(
             stream.seek(0)
             with Image.open(stream) as source, ExitStack() as frames_to_close:
                 output_format = source.format if preserve_format else "WEBP"
+                descending = sorted(sizes, reverse=True)
                 frames = {limit: [] for limit in sizes}
                 loop = source.info.get("loop", 0)
                 durations = []
@@ -46,11 +47,13 @@ def encode_catalog_variants(
                             else "RGB"
                         )
                         with oriented.convert(mode) as image:
-                            for limit, resized_frames in frames.items():
-                                resized = frames_to_close.enter_context(image.copy())
+                            current = image
+                            for limit in descending:
+                                resized = frames_to_close.enter_context(current.copy())
                                 resized.thumbnail((limit, limit), Image.Resampling.LANCZOS)
                                 resized.info.clear()
-                                resized_frames.append(resized)
+                                frames[limit].append(resized)
+                                current = resized
                     durations.append(frame.info.get("duration", 0))
 
                 for limit, resized_frames in frames.items():

@@ -33,6 +33,12 @@ class Media(Base):
         CheckConstraint("size_bytes > 0", name="chk_media_size"),
         CheckConstraint("width IS NULL OR width > 0", name="chk_media_width"),
         CheckConstraint("height IS NULL OR height > 0", name="chk_media_height"),
+        Index(
+            "idx_media_catalog_created_at",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("object_key LIKE 'catalog/%'"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, server_default=text("gen_random_uuid()"))

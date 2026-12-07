@@ -19,7 +19,12 @@ class Database(NamedTuple):
 
 def create_database(settings: Settings) -> Database:
     engine = create_async_engine(
-        settings.database_url, pool_pre_ping=True, hide_parameters=True
+        settings.database_url,
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=10,
+        pool_recycle=1800,
+        hide_parameters=True,
     )
     return Database(engine, async_sessionmaker(engine, expire_on_commit=False))
 

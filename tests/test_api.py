@@ -9,7 +9,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import app.core.config as config_module
 from app.api.dependencies import (
-    get_auth_service, get_current_session, get_media_service, get_request_service,
+    get_auth_service,
+    get_current_session,
+    get_media_service,
+    get_request_service,
 )
 from app.core.security import new_token, utc_now
 from app.schemas.user import UserRead
@@ -231,3 +234,53 @@ async def test_media_requires_nonblank_alt(client, application):
         assert response.status_code == 422
         response = await client.patch(f"/api/v1/admin/media/{uuid4()}", json=body)
         assert response.status_code == 422
+
+
+async def test_upload_body_limit_streaming_middleware(client, application):
+    application.dependency_overrides[get_current_session] = lambda: object()
+    application.dependency_overrides[get_media_service] = lambda: AsyncMock()
+
+    oversized_header = await client.post(
+        "/api/v1/admin/media",
+        headers={"Content-Length": str(12 * 1024 * 1024)},
+        content=b"small",
+    )
+    assert oversized_header.status_code == 413
+
+    async def oversized_stream():
+        for _ in range(17):
+            yield b"x" * (1024 * 1024)
+
+    oversized_chunked = await client.post("/api/v1/requests", content=oversized_stream())
+    assert oversized_chunked.status_code == 413
+
+    small_invalid = await client.post(
+        "/api/v1/admin/media",
+        data={"alt": "   "},
+        files={"file": ("image.png", b"image", "image/png")},
+    )
+    assert small_invalid.status_code == 422
+
+
+async def test_requests_summary_endpoint(client, application, auth_service):
+    service = AsyncMock()
+    service.summary.return_value = {
+        "new": 2,
+        "in_progress": 1,
+        "clarifying": 0,
+        "quote_sent": 0,
+        "waiting_reply": 0,
+        "completed": 5,
+        "cancelled": 0,
+    }
+    application.dependency_overrides[get_request_service] = lambda: service
+
+    auth_service.verify_session.side_effect = AuthenticationRequiredError()
+    unauthenticated = await client.get("/api/v1/admin/requests/summary")
+    assert unauthenticated.status_code == 401
+
+    application.dependency_overrides[get_current_session] = lambda: object()
+    authenticated = await client.get("/api/v1/admin/requests/summary")
+    assert authenticated.status_code == 200
+    assert authenticated.json()["new"] == 2
+    service.summary.assert_awaited_once()

@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -22,9 +22,27 @@ class Settings(BaseSettings):
     is_register_disable: bool
     telegram_bot_token: SecretStr | None = None
     telegram_proxy_url: SecretStr | None = None
+    web_revalidate_url: str | None = None
+    web_revalidate_secret: SecretStr | None = None
+
+    @field_validator("web_revalidate_url", "web_revalidate_secret", mode="before")
+    @classmethod
+    def blank_optional_as_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @model_validator(mode="after")
     def validate_security(self):
+        if self.web_revalidate_url is not None:
+            parsed_revalidate = urlsplit(self.web_revalidate_url)
+            if (
+                parsed_revalidate.scheme not in {"http", "https"}
+                or not parsed_revalidate.hostname
+                or parsed_revalidate.query
+                or parsed_revalidate.fragment
+            ):
+                raise ValueError("WEB_REVALIDATE_URL must be an HTTP(S) URL")
         for origin in self.allowed_origins:
             parsed = urlsplit(origin)
             if (

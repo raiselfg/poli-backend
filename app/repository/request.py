@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.media import Media
@@ -14,21 +14,34 @@ class RequestRepository:
     async def by_id(self, request_id: UUID) -> Request | None:
         return await self.db.get(Request, request_id)
 
-    async def list(self, status: str | None) -> list[Request]:
+    async def list(
+        self, status: str | None, *, limit: int | None = None, offset: int = 0
+    ) -> list[Request]:
         stmt = select(Request).order_by(Request.created_at.desc(), Request.id.desc())
         if status is not None:
             stmt = stmt.where(Request.status == status)
+        if offset > 0:
+            stmt = stmt.offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
-    async def ids_with_files(self, status: str | None) -> set[UUID]:
-        stmt = select(RequestAttachment.request_id).distinct()
-        if status is not None:
-            stmt = stmt.join(Request, Request.id == RequestAttachment.request_id).where(
-                Request.status == status
-            )
+    async def ids_with_files(self, request_ids: list[UUID]) -> set[UUID]:
+        if not request_ids:
+            return set()
+        stmt = (
+            select(RequestAttachment.request_id)
+            .where(RequestAttachment.request_id.in_(request_ids))
+            .distinct()
+        )
         result = await self.db.execute(stmt)
         return set(result.scalars().all())
+
+    async def status_counts(self) -> dict[str, int]:
+        stmt = select(Request.status, func.count(Request.id)).group_by(Request.status)
+        result = await self.db.execute(stmt)
+        return {status: count for status, count in result.all()}
 
     async def files(self, request_id: UUID) -> list[Media]:
         stmt = (

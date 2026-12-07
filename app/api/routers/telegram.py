@@ -29,11 +29,15 @@ async def create_telegram_link(
     response.headers["Cache-Control"] = "no-store"
     origin = request.headers.get("origin")
     try:
-        return await service.create_link(origin if origin in settings.allowed_origins else None)
+        link = await service.create_link(origin if origin in settings.allowed_origins else None)
     except TelegramNotConfiguredError:
         raise HTTPException(status_code=503, detail="Telegram bot is not configured") from None
     except TelegramError:
         raise HTTPException(status_code=502, detail="Telegram API unavailable") from None
+    wakeup = getattr(request.app.state, "telegram_wakeup", None)
+    if wakeup is not None:
+        wakeup.set()
+    return link
 
 
 @router.post("/link/confirm", response_model=TelegramConfirmationRead)

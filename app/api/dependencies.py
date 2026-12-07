@@ -13,7 +13,7 @@ from app.services.contact import ContactService
 from app.services.media import MediaService
 from app.services.request import RequestService
 from app.services.telegram import TelegramService
-from app.storage.s3 import S3Storage, get_storage_settings
+from app.storage.s3 import get_s3_storage, get_storage_settings
 
 
 def get_app_settings(request: Request) -> Settings:
@@ -71,14 +71,14 @@ CategoryServiceDep = Annotated[CategoryService, Depends(get_category_service)]
 
 
 def get_media_service(session: Annotated[AsyncSession, Depends(get_db)]) -> MediaService:
-    return MediaService(session, S3Storage(get_storage_settings()))
+    return MediaService(session, get_s3_storage(get_storage_settings()))
 
 
 MediaServiceDep = Annotated[MediaService, Depends(get_media_service)]
 
 
 def get_request_service(session: Annotated[AsyncSession, Depends(get_db)]) -> RequestService:
-    return RequestService(session, S3Storage(get_storage_settings()))
+    return RequestService(session, get_s3_storage(get_storage_settings()))
 
 
 RequestServiceDep = Annotated[RequestService, Depends(get_request_service)]

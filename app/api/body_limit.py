@@ -19,6 +19,20 @@ UPLOAD_LIMITS = {
 }
 
 
+class _BodyTooLargeError(Exception):
+    pass
+
+
+def _content_length(headers: list[tuple[bytes, bytes]]) -> int | None:
+    for name, value in headers:
+        if name.lower() == b"content-length":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
+
+
 class UploadBodyLimitMiddleware:
     def __init__(self, app):
         self.app = app
@@ -33,6 +47,16 @@ class UploadBodyLimitMiddleware:
         if limit is None:
             await self.app(scope, receive, send)
             return
+
+        content_length = _content_length(scope.get("headers", []))
+        if content_length is not None:
+            if content_length > limit:
+                response = JSONResponse(status_code=413, content={"detail": "Request too large"})
+                await response(scope, receive, send)
+                return
+            await self._stream_within_limit(scope, receive, send, limit)
+            return
+
         with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as body:
             size = 0
             while True:
@@ -47,13 +71,45 @@ class UploadBodyLimitMiddleware:
                     )
                     await response(scope, receive, send)
                     return
-                await run_in_threadpool(body.write, chunk)
+                if size > 1024 * 1024:
+                    await run_in_threadpool(body.write, chunk)
+                else:
+                    body.write(chunk)
                 if not message.get("more_body", False):
                     break
             body.seek(0)
 
             async def replay():
-                chunk = await run_in_threadpool(body.read, 64 * 1024)
+                if size > 1024 * 1024:
+                    chunk = await run_in_threadpool(body.read, 64 * 1024)
+                else:
+                    chunk = body.read(64 * 1024)
                 return {"type": "http.request", "body": chunk, "more_body": bool(chunk)}
 
             await self.app(scope, replay, send)
+
+    async def _stream_within_limit(self, scope, receive, send, limit: int) -> None:
+        size = 0
+        response_started = False
+
+        async def limited_receive():
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > limit:
+                    raise _BodyTooLargeError
+            return message
+
+        async def tracked_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _BodyTooLargeError:
+            if not response_started:
+                response = JSONResponse(status_code=413, content={"detail": "Request too large"})
+                await response(scope, receive, send)

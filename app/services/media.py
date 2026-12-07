@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
@@ -114,6 +115,7 @@ class MediaService:
         use_canonical_key: bool,
     ) -> list[CatalogVariant]:
         bucket = self.storage.settings.s3_public_bucket
+        items: list[tuple[str, CatalogImageVariant]] = []
         variants: list[CatalogVariant] = []
         for file in files:
             key = (
@@ -122,22 +124,36 @@ class MediaService:
                 else f"{canonical_key}/{file.limit}.webp"
             )
             attempted.append(key)
-            await self.storage.upload(
-                bucket,
-                key,
-                file.stream,
-                CATALOG_IMAGE_MIME,
-                cache_control=CATALOG_IMAGE_CACHE_CONTROL,
-            )
+            items.append((key, file))
             variants.append({"key": key, "width": file.width, "height": file.height})
+        results = await asyncio.gather(
+            *(
+                self.storage.upload(
+                    bucket,
+                    key,
+                    file.stream,
+                    CATALOG_IMAGE_MIME,
+                    cache_control=CATALOG_IMAGE_CACHE_CONTROL,
+                )
+                for key, file in items
+            ),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
         return variants
 
     async def _cleanup(self, keys: list[str]) -> None:
-        for key in keys:
-            try:
-                await self.storage.delete(self.storage.settings.s3_public_bucket, key)
-            except Exception:
-                logger.exception("Unable to delete catalog object %s", key)
+        if not keys:
+            return
+        results = await asyncio.gather(
+            *(self.storage.delete(self.storage.settings.s3_public_bucket, key) for key in keys),
+            return_exceptions=True,
+        )
+        for key, result in zip(keys, results, strict=True):
+            if isinstance(result, BaseException):
+                logger.error("Unable to delete catalog object %s", key, exc_info=result)
 
     async def update(self, media_id: UUID, alt: str) -> MediaRead:
         media = await self.get(media_id)

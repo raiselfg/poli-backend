@@ -1,9 +1,10 @@
 from functools import lru_cache
+from threading import Lock
 from urllib.parse import urlsplit
 
 import boto3
 from botocore.config import Config
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.concurrency import run_in_threadpool
 
@@ -12,27 +13,42 @@ class StorageSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     s3_endpoint_url: str
+    s3_public_url: str | None = None
     s3_access_key_id: SecretStr
     s3_secret_access_key: SecretStr
     s3_public_bucket: str
     s3_private_bucket: str
 
+    @field_validator("s3_public_url", mode="before")
+    @classmethod
+    def blank_public_url_as_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @model_validator(mode="after")
     def validate_urls(self):
-        parts = urlsplit(self.s3_endpoint_url)
-        if (
-            parts.scheme not in {"http", "https"}
-            or not parts.netloc
-            or parts.query
-            or parts.fragment
+        for raw_url, label in (
+            (self.s3_endpoint_url, "S3 endpoint"),
+            (self.s3_public_url, "S3 public URL"),
         ):
-            raise ValueError("S3 endpoint must be an absolute HTTP(S) URL")
+            if raw_url is None:
+                continue
+            parts = urlsplit(raw_url)
+            if (
+                parts.scheme not in {"http", "https"}
+                or not parts.netloc
+                or parts.query
+                or parts.fragment
+            ):
+                raise ValueError(f"{label} must be an absolute HTTP(S) URL")
         if self.s3_public_bucket == self.s3_private_bucket:
             raise ValueError("Public and private buckets must differ")
         return self
 
     def public_url(self, object_key: str) -> str:
-        return f"{self.s3_endpoint_url.rstrip('/')}/{self.s3_public_bucket}/{object_key}"
+        base = (self.s3_public_url or self.s3_endpoint_url).rstrip("/")
+        return f"{base}/{self.s3_public_bucket}/{object_key}"
 
 
 @lru_cache
@@ -49,7 +65,7 @@ class S3Storage:
             aws_access_key_id=settings.s3_access_key_id.get_secret_value(),
             aws_secret_access_key=settings.s3_secret_access_key.get_secret_value(),
             region_name="eu-central-1",
-            config=Config(s3={"addressing_style": "path"}),
+            config=Config(s3={"addressing_style": "path"}, max_pool_connections=32),
         )
 
     async def upload(
@@ -74,3 +90,22 @@ class S3Storage:
 
     async def get(self, bucket: str, key: str):
         return await run_in_threadpool(self.client.get_object, Bucket=bucket, Key=key)
+
+
+_cached_storage: tuple[StorageSettings, S3Storage] | None = None
+_storage_lock = Lock()
+
+
+def get_s3_storage(settings: StorageSettings | None = None) -> S3Storage:
+    global _cached_storage
+    resolved = settings or get_storage_settings()
+    cached = _cached_storage
+    if cached is not None and cached[0] == resolved:
+        return cached[1]
+    with _storage_lock:
+        cached = _cached_storage
+        if cached is not None and cached[0] == resolved:
+            return cached[1]
+        storage = S3Storage(resolved)
+        _cached_storage = (resolved, storage)
+        return storage

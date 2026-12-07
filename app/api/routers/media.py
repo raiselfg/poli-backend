@@ -1,10 +1,11 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Response, UploadFile
 
-from app.api.dependencies import CurrentSessionDep, MediaServiceDep
+from app.api.dependencies import CurrentSessionDep, MediaServiceDep, SettingsDep
 from app.api.files import FileTooLargeError, InvalidFileError, check_file
+from app.api.revalidation import schedule_revalidation
 from app.schemas.media import MediaRead, MediaUpdate
 from app.services.media import MediaInUseError, MediaNotFoundError
 from app.storage.catalog_images import InvalidCatalogImageError
@@ -43,12 +44,19 @@ async def upload_media(
 
 @router.patch("/{media_id}", response_model=MediaRead)
 async def update_media(
-    media_id: UUID, body: MediaUpdate, _current_session: CurrentSessionDep, service: MediaServiceDep
+    media_id: UUID,
+    body: MediaUpdate,
+    _current_session: CurrentSessionDep,
+    service: MediaServiceDep,
+    background_tasks: BackgroundTasks,
+    settings: SettingsDep,
 ):
     try:
-        return await service.update(media_id, body.alt)
+        updated = await service.update(media_id, body.alt)
     except MediaNotFoundError:
         raise HTTPException(status_code=404, detail="Media not found") from None
+    schedule_revalidation(background_tasks, settings, "catalog")
+    return updated
 
 
 @router.delete("/{media_id}", status_code=204)
@@ -56,6 +64,8 @@ async def delete_media(
     media_id: UUID,
     _current_session: CurrentSessionDep,
     service: MediaServiceDep,
+    background_tasks: BackgroundTasks,
+    settings: SettingsDep,
     category_id: UUID | None = None,
 ):
     try:
@@ -64,4 +74,5 @@ async def delete_media(
         raise HTTPException(status_code=404, detail="Media not found") from None
     except MediaInUseError:
         raise HTTPException(status_code=409, detail="Media is in use") from None
+    schedule_revalidation(background_tasks, settings, "catalog")
     return Response(status_code=204)

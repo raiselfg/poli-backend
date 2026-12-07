@@ -93,7 +93,10 @@ async def check_file(
             size += len(chunk)
             if size > max_size:
                 raise FileTooLargeError
-            stream.write(chunk)
+            if size > 1024 * 1024:
+                await run_in_threadpool(stream.write, chunk)
+            else:
+                stream.write(chunk)
         if size == 0:
             raise InvalidFileError
         stream.seek(0)

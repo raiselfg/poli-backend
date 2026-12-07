@@ -2,7 +2,16 @@ from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -86,8 +95,18 @@ async def list_requests(
     _current_session: CurrentSessionDep,
     service: RequestServiceDep,
     status: RequestStatus | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    return await service.list(status)
+    return await service.list(status, limit=limit, offset=offset)
+
+
+@router.get("/admin/requests/summary", response_model=dict[RequestStatus, int])
+async def summarize_requests(
+    _current_session: CurrentSessionDep,
+    service: RequestServiceDep,
+):
+    return await service.summary()
 
 
 @router.get("/admin/requests/{request_id}", response_model=RequestDetail)

@@ -67,16 +67,19 @@ class TelegramService:
             return "expired"
         return await self._confirm_link(digest, admin_origin)
 
-    async def confirm_pending_link(self, allowed_origins: list[str]) -> None:
+    async def confirm_pending_link(self, allowed_origins: list[str]) -> bool:
         binding = await self.bindings.get()
         if (
             binding.link_hash is None
             or binding.link_expires_at is None
             or binding.link_expires_at <= utc_now()
         ):
-            return
+            return False
         origin = binding.link_admin_origin
-        await self._confirm_link(binding.link_hash, origin if origin in allowed_origins else None)
+        status = await self._confirm_link(
+            binding.link_hash, origin if origin in allowed_origins else None
+        )
+        return status == "waiting"
 
     async def _confirm_link(self, digest: str, admin_origin: str | None) -> TelegramConfirmation:
         if self.bot is None or self.bot_token_hash is None:
@@ -136,16 +139,25 @@ async def poll_telegram_links(
     token: str,
     proxy_url: SecretStr | None,
     allowed_origins: list[str],
+    wakeup: asyncio.Event | None = None,
 ) -> None:
     while True:
+        pending = True
         try:
+            if wakeup is not None:
+                wakeup.clear()
             async with sessions() as db:
-                await TelegramService(db, token, proxy_url).confirm_pending_link(allowed_origins)
+                pending = await TelegramService(db, token, proxy_url).confirm_pending_link(
+                    allowed_origins
+                )
         except TelegramError as exc:
             logger.warning("Could not check pending Telegram link: %s", exc)
         except Exception:
             logger.exception("Could not check pending Telegram link")
-        await asyncio.sleep(3)
+        if wakeup is not None and not pending:
+            await wakeup.wait()
+        else:
+            await asyncio.sleep(3)
 
 
 async def notify_new_request(

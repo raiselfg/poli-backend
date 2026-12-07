@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from typing import BinaryIO
+from typing import BinaryIO, get_args
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,7 @@ from app.schemas.request import (
     RequestFile,
     RequestListItem,
     RequestNoteRead,
+    RequestStatus,
 )
 from app.storage.catalog_images import CATALOG_IMAGE_SIZES, encode_catalog_variants
 from app.storage.s3 import S3Storage
@@ -55,12 +57,18 @@ class RequestService:
             phone=phone,
             comment=comment,
         )
-        attachment_ids: list[UUID] = []
+        pending = [(uuid4(), file) for file in files]
+        attachment_ids = [media_id for media_id, _ in pending]
         try:
-            for file in files:
-                media_id = uuid4()
-                attachment_ids.append(media_id)
-                await self._store_attachment(media_id, file)
+            if pending:
+                results = await asyncio.gather(
+                    *(self._upload_attachment(media_id, file) for media_id, file in pending),
+                    return_exceptions=True,
+                )
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+                    self.media.add(result)
             self.requests.add(request)
             if attachment_ids:
                 await self.db.flush()
@@ -78,9 +86,11 @@ class RequestService:
             created_at=request.created_at,
         )
 
-    async def list(self, status: str | None) -> list[RequestListItem]:
-        requests = await self.requests.list(status)
-        with_files = await self.requests.ids_with_files(status)
+    async def list(
+        self, status: str | None, *, limit: int | None = None, offset: int = 0
+    ) -> list[RequestListItem]:
+        requests = await self.requests.list(status, limit=limit, offset=offset)
+        with_files = await self.requests.ids_with_files([item.id for item in requests])
         return [
             RequestListItem(
                 id=item.id,
@@ -94,6 +104,10 @@ class RequestService:
             )
             for item in requests
         ]
+
+    async def summary(self) -> dict[RequestStatus, int]:
+        counts = await self.requests.status_counts()
+        return {status: counts.get(status, 0) for status in get_args(RequestStatus)}
 
     async def get(self, request_id: UUID) -> Request:
         request = await self.requests.by_id(request_id)
@@ -143,7 +157,7 @@ class RequestService:
         await self.db.refresh(request)
         return await self.detail(request_id)
 
-    async def _store_attachment(self, media_id: UUID, file: AttachmentUpload) -> Media:
+    async def _upload_attachment(self, media_id: UUID, file: AttachmentUpload) -> Media:
         stream, name, mime_type, size, width, height = file
         media = Media(
             id=media_id,
@@ -157,22 +171,28 @@ class RequestService:
         await self.storage.upload(
             self.storage.settings.s3_private_bucket, media.object_key, stream, mime_type
         )
-        self.media.add(media)
         return media
 
     async def _cleanup_attachments(self, media_ids: list[UUID]) -> None:
-        for media_id in media_ids:
-            try:
-                await self.storage.delete(
-                    self.storage.settings.s3_private_bucket, f"requests/{media_id}"
+        if not media_ids:
+            return
+        results = await asyncio.gather(
+            *(
+                self.storage.delete(self.storage.settings.s3_private_bucket, f"requests/{media_id}")
+                for media_id in media_ids
+            ),
+            return_exceptions=True,
+        )
+        for media_id, result in zip(media_ids, results, strict=True):
+            if isinstance(result, BaseException):
+                logger.error(
+                    "Failed to clean up request attachment %s", media_id, exc_info=result
                 )
-            except Exception:
-                logger.exception("Failed to clean up request attachment %s", media_id)
 
-    async def _store_note_attachment(self, media_id: UUID, file: AttachmentUpload) -> Media:
+    async def _upload_note_attachment(self, media_id: UUID, file: AttachmentUpload) -> Media:
         stream, name, mime_type, *_ = file
         if not mime_type.startswith("image/"):
-            return await self._store_attachment(media_id, file)
+            return await self._upload_attachment(media_id, file)
 
         (optimized,) = await run_in_threadpool(
             encode_catalog_variants,
@@ -183,7 +203,7 @@ class RequestService:
         with optimized.stream:
             if optimized.size > MAX_REQUEST_FILE_SIZE:
                 raise OptimizedAttachmentTooLargeError
-            return await self._store_attachment(
+            return await self._upload_attachment(
                 media_id,
                 (
                     optimized.stream,
@@ -225,13 +245,20 @@ class RequestService:
     ) -> RequestNoteRead:
         await self.get(request_id)
         note = RequestNote(id=uuid4(), request_id=request_id, text=text)
-        attempted_ids: list[UUID] = []
+        pending = [(uuid4(), file) for file in files or []]
+        attempted_ids = [media_id for media_id, _ in pending]
         attachments: list[Media] = []
         try:
-            for file in files or []:
-                media_id = uuid4()
-                attempted_ids.append(media_id)
-                attachments.append(await self._store_note_attachment(media_id, file))
+            if pending:
+                results = await asyncio.gather(
+                    *(self._upload_note_attachment(media_id, file) for media_id, file in pending),
+                    return_exceptions=True,
+                )
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
+                    self.media.add(result)
+                    attachments.append(result)
             self.notes.add(note)
             if attachments:
                 await self.db.flush()
