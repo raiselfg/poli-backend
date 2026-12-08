@@ -9,12 +9,17 @@ from app.api.routers.health import router as health_router
 from app.core.config import get_settings
 from app.lifespan import lifespan
 
+settings = get_settings()
+is_production = settings.app_env == "production"
+
 app = FastAPI(
     lifespan=lifespan,
     exception_handlers={RequestValidationError: validation_error},
+    docs_url=None if is_production else "/docs",
+    redoc_url=None if is_production else "/redoc",
+    openapi_url=None if is_production else "/openapi.json",
 )
 
-settings = get_settings()
 app.state.settings = settings
 
 app.include_router(api_router)
