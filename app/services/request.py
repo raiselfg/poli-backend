@@ -141,7 +141,6 @@ class RequestService:
             status=request.status,
             created_at=request.created_at,
             updated_at=request.updated_at,
-            file=files[0].model_copy(update={"download_url": download_url}) if files else None,
             files=files,
         )
 

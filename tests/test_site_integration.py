@@ -245,7 +245,6 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
             assert [attachment["originalName"] for attachment in attachments] == [
                 name for name, _, _ in uploads
             ]
-            assert detail.json()["file"]["id"] == attachment_ids[0]
             listed = await client.get("/api/v1/admin/requests")
             assert any(item["id"] == request_id and item["hasFile"] for item in listed.json())
             assert all("categoryId" not in item for item in listed.json())

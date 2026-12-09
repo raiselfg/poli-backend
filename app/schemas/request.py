@@ -57,7 +57,6 @@ class RequestDetail(BaseModel):
     status: RequestStatus
     created_at: datetime = Field(serialization_alias="createdAt")
     updated_at: datetime = Field(serialization_alias="updatedAt")
-    file: RequestFile | None
     files: list[RequestFile]
 
 
