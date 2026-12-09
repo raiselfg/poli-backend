@@ -44,9 +44,6 @@ class S3Storage:
             ExtraArgs=headers,
         )
 
-    async def download(self, bucket: str, key: str, file: BinaryIO) -> None:
-        await run_in_threadpool(self.client.download_fileobj, bucket, key, file)
-
     async def delete(self, bucket: str, key: str) -> None:
         await run_in_threadpool(self.client.delete_object, Bucket=bucket, Key=key)
 

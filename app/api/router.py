@@ -18,7 +18,7 @@ api_router.include_router(requests_router)
 api_router.include_router(telegram_router)
 
 
-async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
     # FastAPI's default response includes input values, including invalid passwords.
     return JSONResponse(
         status_code=422,
