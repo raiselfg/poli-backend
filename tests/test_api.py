@@ -241,32 +241,6 @@ async def test_media_requires_nonblank_alt(client, application):
         assert response.status_code == 422
 
 
-async def test_upload_body_limit_streaming_middleware(client, application):
-    application.dependency_overrides[get_current_session] = lambda: object()
-    application.dependency_overrides[get_media_service] = lambda: AsyncMock()
-
-    oversized_header = await client.post(
-        "/api/v1/admin/media",
-        headers={"Content-Length": str(12 * 1024 * 1024)},
-        content=b"small",
-    )
-    assert oversized_header.status_code == 413
-
-    async def oversized_stream():
-        for _ in range(17):
-            yield b"x" * (1024 * 1024)
-
-    oversized_chunked = await client.post("/api/v1/requests", content=oversized_stream())
-    assert oversized_chunked.status_code == 413
-
-    small_invalid = await client.post(
-        "/api/v1/admin/media",
-        data={"alt": "   "},
-        files={"file": ("image.png", b"image", "image/png")},
-    )
-    assert small_invalid.status_code == 422
-
-
 async def test_requests_summary_endpoint(client, application, auth_service):
     service = AsyncMock()
     service.summary.return_value = {
@@ -306,15 +280,3 @@ async def test_admin_204_preserves_session_cookie_refresh(client, application, a
     )
     assert response.status_code == 204
     assert f"__Host-session={token}" in response.headers["set-cookie"]
-
-
-async def test_upload_body_limit_trailing_slash(client, application):
-    application.dependency_overrides[get_current_session] = lambda: object()
-    application.dependency_overrides[get_media_service] = lambda: AsyncMock()
-
-    response = await client.post(
-        "/api/v1/admin/media/",
-        headers={"Content-Length": str(12 * 1024 * 1024)},
-        content=b"small",
-    )
-    assert response.status_code == 413

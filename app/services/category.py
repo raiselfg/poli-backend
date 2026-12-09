@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.security import utc_now
 from app.models.category import Category
 from app.models.media import CATALOG_PREFIX, Media
@@ -15,7 +16,6 @@ from app.schemas.category import (
     CategoryImageVariant,
     CategoryUpdate,
 )
-from app.storage.s3 import StorageSettings
 
 
 class CategoryNotFoundError(Exception):
@@ -35,7 +35,7 @@ class InvalidCategoryOrderError(Exception):
 
 
 class CategoryService:
-    def __init__(self, db: AsyncSession, storage_settings: StorageSettings):
+    def __init__(self, db: AsyncSession, storage_settings: Settings):
         self.db = db
         self.storage_settings = storage_settings
         self.categories = CategoryRepository(db)

@@ -1,6 +1,6 @@
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from app.api.dependencies import CurrentSessionDep, SettingsDep, TelegramServiceDep
+from app.api.dependencies import SettingsDep, TelegramServiceDep, get_current_session
 from app.core.config import Settings
 from app.schemas.telegram import (
     TelegramConfirmationRead,
@@ -11,7 +11,11 @@ from app.schemas.telegram import (
 from app.services.telegram import TelegramNotConfiguredError
 from app.telegram import TelegramError
 
-router = APIRouter(prefix="/admin/telegram", tags=["telegram"])
+router = APIRouter(
+    prefix="/admin/telegram",
+    tags=["telegram"],
+    dependencies=[Depends(get_current_session)],
+)
 
 
 def _allowed_origin(request: Request, settings: Settings) -> str | None:
@@ -20,13 +24,12 @@ def _allowed_origin(request: Request, settings: Settings) -> str | None:
 
 
 @router.get("", response_model=TelegramStatusRead)
-async def get_telegram_status(_current_session: CurrentSessionDep, service: TelegramServiceDep):
+async def get_telegram_status(service: TelegramServiceDep):
     return TelegramStatusRead(status=await service.status())
 
 
 @router.post("/link", response_model=TelegramLink)
 async def create_telegram_link(
-    _current_session: CurrentSessionDep,
     service: TelegramServiceDep,
     settings: SettingsDep,
     request: Request,
@@ -48,7 +51,6 @@ async def create_telegram_link(
 @router.post("/link/confirm", response_model=TelegramConfirmationRead)
 async def confirm_telegram_link(
     body: TelegramLinkConfirm,
-    _current_session: CurrentSessionDep,
     service: TelegramServiceDep,
     settings: SettingsDep,
     request: Request,
@@ -63,5 +65,5 @@ async def confirm_telegram_link(
 
 
 @router.delete("", response_model=TelegramStatusRead)
-async def disconnect_telegram(_current_session: CurrentSessionDep, service: TelegramServiceDep):
+async def disconnect_telegram(service: TelegramServiceDep):
     return TelegramStatusRead(status=await service.disconnect())

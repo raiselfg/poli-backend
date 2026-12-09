@@ -1,8 +1,8 @@
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
-from app.api.dependencies import CategoryServiceDep, CurrentSessionDep, SettingsDep
+from app.api.dependencies import CategoryServiceDep, SettingsDep, get_current_session
 from app.api.revalidation import schedule_revalidation
 from app.schemas.category import (
     CategoryAdmin,
@@ -19,6 +19,10 @@ from app.services.category import (
 )
 
 router = APIRouter(tags=["categories"])
+admin_router = APIRouter(
+    prefix="/admin/categories",
+    dependencies=[Depends(get_current_session)],
+)
 
 
 @router.get("/categories", response_model=list[CategoryPublic])
@@ -26,15 +30,14 @@ async def list_public_categories(service: CategoryServiceDep):
     return await service.list(published_only=True)
 
 
-@router.get("/admin/categories", response_model=list[CategoryAdmin])
-async def list_categories(_current_session: CurrentSessionDep, service: CategoryServiceDep):
+@admin_router.get("", response_model=list[CategoryAdmin])
+async def list_categories(service: CategoryServiceDep):
     return await service.list()
 
 
-@router.put("/admin/categories/order", status_code=204)
+@admin_router.put("/order", status_code=204)
 async def reorder_categories(
     body: CategoryOrder,
-    _current_session: CurrentSessionDep,
     service: CategoryServiceDep,
     background_tasks: BackgroundTasks,
     settings: SettingsDep,
@@ -46,10 +49,9 @@ async def reorder_categories(
     schedule_revalidation(background_tasks, settings, "catalog")
 
 
-@router.post("/admin/categories", status_code=201, response_model=CategoryAdmin)
+@admin_router.post("", status_code=201, response_model=CategoryAdmin)
 async def create_category(
     body: CategoryCreate,
-    _current_session: CurrentSessionDep,
     service: CategoryServiceDep,
     background_tasks: BackgroundTasks,
     settings: SettingsDep,
@@ -64,21 +66,18 @@ async def create_category(
     return created
 
 
-@router.get("/admin/categories/{category_id}", response_model=CategoryAdmin)
-async def get_category(
-    category_id: UUID, _current_session: CurrentSessionDep, service: CategoryServiceDep
-):
+@admin_router.get("/{category_id}", response_model=CategoryAdmin)
+async def get_category(category_id: UUID, service: CategoryServiceDep):
     try:
         return await service.get(category_id)
     except CategoryNotFoundError:
         raise HTTPException(status_code=404, detail="Category not found") from None
 
 
-@router.patch("/admin/categories/{category_id}", response_model=CategoryAdmin)
+@admin_router.patch("/{category_id}", response_model=CategoryAdmin)
 async def update_category(
     category_id: UUID,
     body: CategoryUpdate,
-    _current_session: CurrentSessionDep,
     service: CategoryServiceDep,
     background_tasks: BackgroundTasks,
     settings: SettingsDep,
@@ -95,10 +94,9 @@ async def update_category(
     return updated
 
 
-@router.delete("/admin/categories/{category_id}", status_code=204)
+@admin_router.delete("/{category_id}", status_code=204)
 async def delete_category(
     category_id: UUID,
-    _current_session: CurrentSessionDep,
     service: CategoryServiceDep,
     background_tasks: BackgroundTasks,
     settings: SettingsDep,
@@ -108,3 +106,6 @@ async def delete_category(
     except CategoryNotFoundError:
         raise HTTPException(status_code=404, detail="Category not found") from None
     schedule_revalidation(background_tasks, settings, "catalog")
+
+
+router.include_router(admin_router)

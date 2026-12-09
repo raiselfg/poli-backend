@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any, BinaryIO, get_args
+from typing import Any, BinaryIO
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -112,7 +112,7 @@ class RequestService:
 
     async def summary(self) -> dict[RequestStatus, int]:
         counts = await self.requests.status_counts()
-        return {status: counts.get(status, 0) for status in get_args(RequestStatus)}
+        return {status: counts.get(status, 0) for status in RequestStatus}
 
     async def get(self, request_id: UUID) -> Request:
         request = await self.requests.by_id(request_id)

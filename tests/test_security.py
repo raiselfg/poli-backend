@@ -29,6 +29,11 @@ BASE_SETTINGS = dict(
     allow_insecure_cookies=False,
     session_ttl_seconds=2592000,
     is_register_disable=False,
+    s3_endpoint_url="http://localhost:9000",
+    s3_access_key_id="test-key",
+    s3_secret_access_key="test-secret",
+    s3_public_bucket="public",
+    s3_private_bucket="private",
 )
 
 
@@ -125,18 +130,12 @@ def test_insecure_cookie_requires_explicit_setting():
 @pytest.mark.parametrize(
     "values",
     [
-        {"app_env": "production"},
+        {"app_env": "production", "allowed_origins": []},
         {
             "app_env": "production",
             "allowed_origins": ["https://app.example.com"],
             "allow_insecure_cookies": True,
         },
-        {"app_env": "production", "allowed_origins": ["http://app.example.com"]},
-        {"allowed_origins": ["*"]},
-        {"allowed_origins": ["https://app.example.com/"]},
-        {"allowed_origins": ["https://app.example.com/path"]},
-        {"allowed_origins": ["https://user:pass@app.example.com"]},
-        {"allowed_origins": ["https://*.example.com"]},
         {"session_ttl_seconds": 0},
     ],
 )

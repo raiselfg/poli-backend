@@ -7,8 +7,8 @@ from fastapi import FastAPI
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.routers.health import router
-from app.core.config import Settings
 from app.db.session import create_database
+from tests.fakes import make_settings
 
 
 @pytest.mark.parametrize(
@@ -33,18 +33,12 @@ async def test_readiness_reports_real_asyncpg_connection_refusal():
     with socket.socket() as unused_port:
         unused_port.bind(("127.0.0.1", 0))
         port = unused_port.getsockname()[1]
-        settings = Settings(
-            _env_file=None,
-            app_env="development",
-            pg_user="test",
-            pg_password="test",
-            pg_db="test",
+        settings = make_settings(
             pg_port=port,
             pg_host="127.0.0.1",
             allowed_origins=["http://localhost:3000"],
             allow_insecure_cookies=True,
             session_ttl_seconds=60,
-            is_register_disable=False,
         )
         database = create_database(settings)
         app = FastAPI()

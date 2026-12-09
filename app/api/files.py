@@ -9,7 +9,6 @@ from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from app.schemas.request import MAX_REQUEST_FILE_SIZE as MAX_REQUEST_FILE_SIZE
 from app.services.request import AttachmentUpload
 from app.storage.catalog_images import MAX_IMAGE_PIXELS
 

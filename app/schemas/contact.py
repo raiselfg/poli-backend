@@ -31,16 +31,7 @@ class ContactUpdate(BaseModel):
     telegram_url: str | None = None
     whatsapp_url: str | None = None
 
-    @field_validator(
-        "phone",
-        "email",
-        "address",
-        "latitude",
-        "longitude",
-        "working_hours",
-        "telegram_url",
-        "whatsapp_url",
-    )
+    @field_validator("*")
     @classmethod
     def reject_null(cls, value):
         if value is None:

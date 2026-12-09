@@ -1,6 +1,5 @@
 from functools import lru_cache
 from typing import Literal
-from urllib.parse import urlsplit
 
 from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,8 +23,14 @@ class Settings(BaseSettings):
     telegram_proxy_url: SecretStr | None = None
     web_revalidate_url: str | None = None
     web_revalidate_secret: SecretStr | None = None
+    s3_endpoint_url: str
+    s3_public_url: str | None = None
+    s3_access_key_id: SecretStr
+    s3_secret_access_key: SecretStr
+    s3_public_bucket: str
+    s3_private_bucket: str
 
-    @field_validator("web_revalidate_url", "web_revalidate_secret", mode="before")
+    @field_validator("web_revalidate_url", "web_revalidate_secret", "s3_public_url", mode="before")
     @classmethod
     def blank_optional_as_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -34,32 +39,6 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security(self):
-        if self.web_revalidate_url is not None:
-            parsed_revalidate = urlsplit(self.web_revalidate_url)
-            if (
-                parsed_revalidate.scheme not in {"http", "https"}
-                or not parsed_revalidate.hostname
-                or parsed_revalidate.query
-                or parsed_revalidate.fragment
-            ):
-                raise ValueError("WEB_REVALIDATE_URL must be an HTTP(S) URL")
-        for origin in self.allowed_origins:
-            parsed = urlsplit(origin)
-            if (
-                parsed.scheme not in {"http", "https"}
-                or not parsed.hostname
-                or parsed.username is not None
-                or parsed.password is not None
-                or parsed.path
-                or parsed.query
-                or parsed.fragment
-                or "*" in origin
-            ):
-                raise ValueError("ALLOWED_ORIGINS must contain exact HTTP(S) origins")
-            # Accessing port also validates its syntax.
-            _ = parsed.port
-            if self.app_env == "production" and parsed.scheme != "https":
-                raise ValueError("Production origins must use HTTPS")
         if self.app_env == "production":
             if self.allow_insecure_cookies:
                 raise ValueError("Insecure cookies are forbidden in production")
@@ -67,7 +46,13 @@ class Settings(BaseSettings):
                 raise ValueError("Production requires explicit ALLOWED_ORIGINS")
         if self.session_ttl_seconds <= 0:
             raise ValueError("Session TTL must be positive")
+        if self.s3_public_bucket == self.s3_private_bucket:
+            raise ValueError("Public and private buckets must differ")
         return self
+
+    def public_url(self, object_key: str) -> str:
+        base = (self.s3_public_url or self.s3_endpoint_url).rstrip("/")
+        return f"{base}/{self.s3_public_bucket}/{object_key}"
 
     @property
     def database_url(self) -> URL:

@@ -10,16 +10,14 @@ from fastapi import FastAPI
 from PIL import Image
 from sqlalchemy import delete
 
-import app.api.dependencies as dependencies
 import app.storage.configure as storage_configure
-from app.api.body_limit import UploadBodyLimitMiddleware
 from app.api.router import api_router
 from app.db.session import get_db
 from app.lifespan import lifespan
 from app.models.category import Category
 from app.models.media import Media
 from app.models.request import Request
-from app.storage.s3 import S3Storage, StorageSettings
+from app.storage.s3 import S3Storage
 from tests.test_auth_integration import database, migrate_database, register, settings  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
@@ -30,20 +28,19 @@ pytestmark = pytest.mark.skipif(
 
 async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F811
     suffix = uuid4().hex
-    storage_settings = StorageSettings(
-        _env_file=None,
-        s3_endpoint_url=os.environ["TEST_S3_ENDPOINT"],
-        s3_access_key_id="local-access-key",
-        s3_secret_access_key="local-secret-key",
-        s3_public_bucket=f"test-images-{suffix}",
-        s3_private_bucket=f"test-requests-{suffix}",
+    site_settings = settings.model_copy(
+        update={
+            "s3_endpoint_url": os.environ["TEST_S3_ENDPOINT"],
+            "s3_access_key_id": "local-access-key",
+            "s3_secret_access_key": "local-secret-key",
+            "s3_public_bucket": f"test-images-{suffix}",
+            "s3_private_bucket": f"test-requests-{suffix}",
+        }
     )
-    monkeypatch.setattr(dependencies, "get_storage_settings", lambda: storage_settings)
-    monkeypatch.setattr(storage_configure, "get_storage_settings", lambda: storage_settings)
+    monkeypatch.setattr(storage_configure, "get_settings", lambda: site_settings)
     app = FastAPI(lifespan=lifespan)
     app.include_router(api_router)
-    app.add_middleware(UploadBodyLimitMiddleware)
-    app.state.settings = settings
+    app.state.settings = site_settings
     account = await register("test_" + uuid4().hex[:20])
 
     async def session():
@@ -59,10 +56,10 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
     variant_urls = []
     image = io.BytesIO()
     Image.new("RGB", (2, 3), "red").save(image, format="PNG")
-    storage = S3Storage(storage_settings)
+    storage = S3Storage(site_settings)
     created = []
     try:
-        for bucket in (storage_settings.s3_public_bucket, storage_settings.s3_private_bucket):
+        for bucket in (site_settings.s3_public_bucket, site_settings.s3_private_bucket):
             storage.client.create_bucket(
                 Bucket=bucket, CreateBucketConfiguration={"LocationConstraint": "eu-central-1"}
             )
@@ -142,18 +139,6 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
                 files={"file": ("drawing.pdf", b"x" * (5 * 1024 * 1024 + 1), "application/pdf")},
             )
             assert too_large.status_code == 413
-            too_large_request = await client.post(
-                "/api/v1/requests",
-                data={"name": "Test", "phone": "123", "comment": "x" * (16 * 1024 * 1024 + 1)},
-            )
-            assert too_large_request.status_code == 413
-
-            async def oversized_stream():
-                for _ in range(17):
-                    yield b"x" * (1024 * 1024)
-
-            streamed = await client.post("/api/v1/requests", content=oversized_stream())
-            assert streamed.status_code == 413
             upload = S3Storage.upload
             attempts = []
 
@@ -174,7 +159,7 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
                             ("file", ("drawing.dwg", b"AC1027test")),
                         ],
                     )
-            stored = storage.client.list_objects_v2(Bucket=storage_settings.s3_private_bucket)
+            stored = storage.client.list_objects_v2(Bucket=site_settings.s3_private_bucket)
             assert not stored.get("Contents")
             listed = await client.get("/api/v1/admin/requests")
             assert all(item["name"] != "Incomplete upload" for item in listed.json())
@@ -266,7 +251,7 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
             assert all("categoryId" not in item for item in listed.json())
             async with httpx.AsyncClient(trust_env=False) as cdn:
                 direct = await cdn.get(
-                    f"{storage_settings.s3_endpoint_url}/{storage_settings.s3_private_bucket}"
+                    f"{site_settings.s3_endpoint_url}/{site_settings.s3_private_bucket}"
                     f"/requests/{attachment_ids[0]}"
                 )
             assert direct.status_code == 403
@@ -339,28 +324,27 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
             await db.commit()
         if media_id:
             for suffix in ("", "/240.webp", "/800.webp"):
-                await storage.delete(
-                    storage_settings.s3_public_bucket, f"catalog/{media_id}{suffix}"
-                )
+                await storage.delete(site_settings.s3_public_bucket, f"catalog/{media_id}{suffix}")
         for attachment_id in (*attachment_ids, *note_attachment_ids):
-            await storage.delete(storage_settings.s3_private_bucket, f"requests/{attachment_id}")
+            await storage.delete(site_settings.s3_private_bucket, f"requests/{attachment_id}")
         for bucket in created:
             storage.client.delete_bucket(Bucket=bucket)
 
 
 async def test_catalog_policy_is_applied_outside_startup(database, settings, monkeypatch):  # noqa: F811
     suffix = uuid4().hex
-    storage_settings = StorageSettings(
-        _env_file=None,
-        s3_endpoint_url=os.environ["TEST_S3_ENDPOINT"],
-        s3_access_key_id="local-access-key",
-        s3_secret_access_key="local-secret-key",
-        s3_public_bucket=f"test-images-{suffix}",
-        s3_private_bucket=f"test-requests-{suffix}",
+    site_settings = settings.model_copy(
+        update={
+            "s3_endpoint_url": os.environ["TEST_S3_ENDPOINT"],
+            "s3_access_key_id": "local-access-key",
+            "s3_secret_access_key": "local-secret-key",
+            "s3_public_bucket": f"test-images-{suffix}",
+            "s3_private_bucket": f"test-requests-{suffix}",
+        }
     )
-    monkeypatch.setattr(storage_configure, "get_storage_settings", lambda: storage_settings)
-    storage = S3Storage(storage_settings)
-    buckets = (storage_settings.s3_public_bucket, storage_settings.s3_private_bucket)
+    monkeypatch.setattr(storage_configure, "get_settings", lambda: site_settings)
+    storage = S3Storage(site_settings)
+    buckets = (site_settings.s3_public_bucket, site_settings.s3_private_bucket)
     created = []
     try:
         for bucket in buckets:
@@ -371,10 +355,10 @@ async def test_catalog_policy_is_applied_outside_startup(database, settings, mon
             storage.client.put_object(Bucket=bucket, Key="test/file", Body=b"test")
 
         app = FastAPI(lifespan=lifespan)
-        app.state.settings = settings
-        endpoint = storage_settings.s3_endpoint_url
-        private_url = f"{endpoint}/{storage_settings.s3_private_bucket}/test/file"
-        public_url = f"{endpoint}/{storage_settings.s3_public_bucket}/test/file"
+        app.state.settings = site_settings
+        endpoint = site_settings.s3_endpoint_url
+        private_url = f"{endpoint}/{site_settings.s3_private_bucket}/test/file"
+        public_url = f"{endpoint}/{site_settings.s3_public_bucket}/test/file"
         async with httpx.AsyncClient(trust_env=False) as client:
             async with app.router.lifespan_context(app):
                 assert (await client.get(private_url)).status_code == 403

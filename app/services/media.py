@@ -1,4 +1,3 @@
-from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
@@ -57,7 +56,7 @@ class MediaService:
             height=largest.height,
             alt=alt,
         )
-        plan = self._build_variant_plan(key, files, use_canonical_key=True)
+        plan = self._build_variant_plan(key, files)
         attempted = [variant_key for variant_key, _ in plan]
         try:
             media.catalog_variants = await self._upload_variants(plan)
@@ -73,45 +72,15 @@ class MediaService:
         await self.db.refresh(media)
         return self._response(media)
 
-    async def backfill_variants(self, media_id: UUID) -> bool:
-        media = await self.media.by_id(media_id, lock=True)
-        if media is None or not media.object_key.startswith(CATALOG_PREFIX):
-            return False
-        if media.catalog_variants is not None:
-            return False
-
-        attempted: list[str] = []
-        files: list[CatalogImageVariant] = []
-        try:
-            with SpooledTemporaryFile(max_size=1024 * 1024) as source:
-                await self.storage.download(
-                    self.storage.settings.s3_public_bucket, media.object_key, source
-                )
-                files = await run_in_threadpool(encode_catalog_variants, source)
-            plan = self._build_variant_plan(media.object_key, files, use_canonical_key=False)
-            attempted = [variant_key for variant_key, _ in plan]
-            media.catalog_variants = await self._upload_variants(plan)
-            await self.db.commit()
-        except Exception:
-            await delete_objects(self.storage, self.storage.settings.s3_public_bucket, attempted)
-            await self.db.rollback()
-            raise
-        finally:
-            for file in files:
-                file.stream.close()
-        return True
-
     @staticmethod
     def _build_variant_plan(
         canonical_key: str,
         files: list[CatalogImageVariant],
-        *,
-        use_canonical_key: bool,
     ) -> list[tuple[str, CatalogImageVariant]]:
         return [
             (
                 canonical_key
-                if use_canonical_key and file.limit == CATALOG_IMAGE_SIZES[-1]
+                if file.limit == CATALOG_IMAGE_SIZES[-1]
                 else f"{canonical_key}/{file.limit}.webp",
                 file,
             )

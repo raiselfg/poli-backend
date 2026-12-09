@@ -11,6 +11,7 @@ from app.db.session import create_database
 from app.repository.session import SessionRepository
 from app.services.telegram import poll_telegram_links
 from app.storage.configure import check_buckets
+from app.storage.s3 import S3Storage
 
 logger = logging.getLogger(__name__)
 
@@ -29,15 +30,17 @@ async def cleanup_expired_sessions(sessions: async_sessionmaker[AsyncSession]) -
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    database = create_database(app.state.settings)
+    settings = app.state.settings
+    database = create_database(settings)
+    storage = S3Storage(settings)
     app.state.engine = database.engine
     app.state.session_factory = database.session_factory
+    app.state.storage = storage
     app.state.telegram_wakeup = asyncio.Event()
     telegram_task = None
     session_cleanup_task = asyncio.create_task(cleanup_expired_sessions(database.session_factory))
     try:
-        await run_in_threadpool(check_buckets)
-        settings = app.state.settings
+        await run_in_threadpool(check_buckets, storage)
         if settings.telegram_bot_token:
             telegram_task = asyncio.create_task(
                 poll_telegram_links(

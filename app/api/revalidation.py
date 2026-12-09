@@ -1,33 +1,22 @@
-import json
 import logging
-import urllib.request
 
+import httpx
 from fastapi import BackgroundTasks
-from starlette.concurrency import run_in_threadpool
 
 from app.core.config import Settings
 
 logger = logging.getLogger(__name__)
 
 
-def _post_revalidation(url: str, secret: str, tags: tuple[str, ...]) -> None:
-    payload = json.dumps({"tags": list(tags)}).encode("utf-8")
-    request = urllib.request.Request(
-        url,
-        data=payload,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "X-Revalidate-Secret": secret,
-        },
-    )
-    with urllib.request.urlopen(request, timeout=3):
-        return
-
-
 async def revalidate_web_tags(url: str, secret: str, tags: tuple[str, ...]) -> None:
     try:
-        await run_in_threadpool(_post_revalidation, url, secret, tags)
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.post(
+                url,
+                json={"tags": list(tags)},
+                headers={"X-Revalidate-Secret": secret},
+            )
+            response.raise_for_status()
     except Exception as exc:
         logger.warning("Web cache revalidation failed for %s: %s", tags, exc)
 

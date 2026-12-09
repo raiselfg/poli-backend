@@ -18,12 +18,11 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 from sqlalchemy import delete
 
-import app.api.dependencies as dependencies
 import app.services.telegram as telegram_service
 from app.api.router import api_router
 from app.core.security import utc_now
 from app.models.request import Request
-from app.storage.s3 import StorageSettings
+from app.storage.s3 import S3Storage
 from tests.test_auth_integration import (  # noqa: F401
     account,
     database,
@@ -59,15 +58,7 @@ async def test_telegram_link_and_request_notifications(
         }
     )
     app.state.session_factory = database.session_factory
-    storage = StorageSettings(
-        _env_file=None,
-        s3_endpoint_url="http://127.0.0.1:9000",
-        s3_access_key_id="unused",
-        s3_secret_access_key="unused",
-        s3_public_bucket="catalog",
-        s3_private_bucket="requests",
-    )
-    monkeypatch.setattr(dependencies, "get_storage_settings", lambda: storage)
+    app.state.storage = S3Storage(app.state.settings)
 
     updates = []
     outbound = []

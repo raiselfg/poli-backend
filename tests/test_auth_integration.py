@@ -61,6 +61,11 @@ def migrate_database(settings):
         "ALLOW_INSECURE_COOKIES": "false",
         "SESSION_TTL_SECONDS": str(settings.session_ttl_seconds),
         "IS_REGISTER_DISABLE": str(settings.is_register_disable).lower(),
+        "S3_ENDPOINT_URL": settings.s3_endpoint_url,
+        "S3_ACCESS_KEY_ID": settings.s3_access_key_id.get_secret_value(),
+        "S3_SECRET_ACCESS_KEY": settings.s3_secret_access_key.get_secret_value(),
+        "S3_PUBLIC_BUCKET": settings.s3_public_bucket,
+        "S3_PRIVATE_BUCKET": settings.s3_private_bucket,
     }
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], env=env, check=True)
 
@@ -100,7 +105,7 @@ async def account(register):
 
 async def test_full_http_flow_with_postgresql(settings, database, monkeypatch, account):
     monkeypatch.setattr(config_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(lifespan_module, "check_buckets", lambda: None)
+    monkeypatch.setattr(lifespan_module, "check_buckets", lambda _storage: None)
     from app.main import app
 
     monkeypatch.setattr(app.state, "settings", settings)

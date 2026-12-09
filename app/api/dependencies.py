@@ -13,7 +13,7 @@ from app.services.contact import ContactService
 from app.services.media import MediaService
 from app.services.request import RequestService
 from app.services.telegram import TelegramService
-from app.storage.s3 import get_s3_storage, get_storage_settings
+from app.storage.s3 import S3Storage
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
@@ -23,6 +23,13 @@ def get_app_settings(request: Request) -> Settings:
 
 
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
+
+
+def get_s3_storage(request: Request) -> S3Storage:
+    return request.app.state.storage
+
+
+StorageDep = Annotated[S3Storage, Depends(get_s3_storage)]
 
 
 def get_auth_service(db: DbDep, settings: SettingsDep) -> AuthService:
@@ -62,22 +69,22 @@ def get_contact_service(db: DbDep) -> ContactService:
 ContactServiceDep = Annotated[ContactService, Depends(get_contact_service)]
 
 
-def get_category_service(db: DbDep) -> CategoryService:
-    return CategoryService(db, get_storage_settings())
+def get_category_service(db: DbDep, settings: SettingsDep) -> CategoryService:
+    return CategoryService(db, settings)
 
 
 CategoryServiceDep = Annotated[CategoryService, Depends(get_category_service)]
 
 
-def get_media_service(db: DbDep) -> MediaService:
-    return MediaService(db, get_s3_storage(get_storage_settings()))
+def get_media_service(db: DbDep, storage: StorageDep) -> MediaService:
+    return MediaService(db, storage)
 
 
 MediaServiceDep = Annotated[MediaService, Depends(get_media_service)]
 
 
-def get_request_service(db: DbDep) -> RequestService:
-    return RequestService(db, get_s3_storage(get_storage_settings()))
+def get_request_service(db: DbDep, storage: StorageDep) -> RequestService:
+    return RequestService(db, storage)
 
 
 RequestServiceDep = Annotated[RequestService, Depends(get_request_service)]

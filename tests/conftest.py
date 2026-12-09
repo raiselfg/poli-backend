@@ -1,7 +1,6 @@
 import pytest
 
 from app.core.config import get_settings
-from app.storage.s3 import _create_s3_storage, get_storage_settings
 
 SETTINGS_ENV_VARS = (
     "APP_ENV",
@@ -32,8 +31,6 @@ def clean_settings_env(monkeypatch):
     """Keep Settings construction hermetic: tests pass every field explicitly."""
     for name in SETTINGS_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
-    for cached in (get_settings, get_storage_settings, _create_s3_storage):
-        cached.cache_clear()
+    get_settings.cache_clear()
     yield
-    for cached in (get_settings, get_storage_settings, _create_s3_storage):
-        cached.cache_clear()
+    get_settings.cache_clear()

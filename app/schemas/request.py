@@ -1,27 +1,25 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from enum import StrEnum
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-RequestStatus = Literal[
-    "new", "in_progress", "clarifying", "quote_sent", "waiting_reply", "completed", "cancelled"
-]
+
+class RequestStatus(StrEnum):
+    new = "new"
+    in_progress = "in_progress"
+    clarifying = "clarifying"
+    quote_sent = "quote_sent"
+    waiting_reply = "waiting_reply"
+    completed = "completed"
+    cancelled = "cancelled"
+
+
 MAX_REQUEST_FILE_SIZE = 5 * 1024 * 1024
 
-
-def _not_blank(value: str) -> str:
-    if not value.strip():
-        raise ValueError("Value must not be blank")
-    return value
-
-
-RequestName = Annotated[
-    str, StringConstraints(min_length=1, max_length=100), AfterValidator(_not_blank)
-]
-RequestPhone = Annotated[
-    str, StringConstraints(min_length=1, max_length=40), AfterValidator(_not_blank)
-]
+RequestName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+RequestPhone = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 NoteText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 

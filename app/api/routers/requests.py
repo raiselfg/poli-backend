@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import (
     APIRouter,
     BackgroundTasks,
+    Depends,
     File,
     Form,
     HTTPException,
@@ -15,9 +16,8 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.api.dependencies import CurrentSessionDep, RequestServiceDep, SettingsDep
+from app.api.dependencies import RequestServiceDep, SettingsDep, get_current_session
 from app.api.files import (
-    MAX_REQUEST_FILE_SIZE,
     MAX_REQUEST_FILES,
     MAX_REQUEST_NOTE_FILES,
     FileTooLargeError,
@@ -26,6 +26,7 @@ from app.api.files import (
 )
 from app.models.media import Media
 from app.schemas.request import (
+    MAX_REQUEST_FILE_SIZE,
     NoteText,
     RequestCreated,
     RequestDetail,
@@ -46,6 +47,10 @@ from app.services.telegram import notify_new_request
 from app.storage.catalog_images import InvalidCatalogImageError
 
 router = APIRouter(tags=["requests"])
+admin_router = APIRouter(
+    prefix="/admin/requests",
+    dependencies=[Depends(get_current_session)],
+)
 
 
 def _attachment_response(media: Media, body: Any) -> StreamingResponse:
@@ -110,9 +115,8 @@ async def create_request(
             await upload.close()
 
 
-@router.get("/admin/requests", response_model=list[RequestListItem])
+@admin_router.get("", response_model=list[RequestListItem])
 async def list_requests(
-    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
     status: RequestStatus | None = None,
     limit: Annotated[int | None, Query(ge=1, le=500)] = None,
@@ -121,28 +125,22 @@ async def list_requests(
     return await service.list(status, limit=limit, offset=offset)
 
 
-@router.get("/admin/requests/summary", response_model=dict[RequestStatus, int])
-async def summarize_requests(
-    _current_session: CurrentSessionDep,
-    service: RequestServiceDep,
-):
+@admin_router.get("/summary", response_model=dict[RequestStatus, int])
+async def summarize_requests(service: RequestServiceDep):
     return await service.summary()
 
 
-@router.get("/admin/requests/{request_id}", response_model=RequestDetail)
-async def get_request(
-    request_id: UUID, _current_session: CurrentSessionDep, service: RequestServiceDep
-):
+@admin_router.get("/{request_id}", response_model=RequestDetail)
+async def get_request(request_id: UUID, service: RequestServiceDep):
     try:
         return await service.detail(request_id)
     except RequestNotFoundError:
         raise HTTPException(status_code=404, detail="Request not found") from None
 
 
-@router.get("/admin/requests/{request_id}/file")
+@admin_router.get("/{request_id}/file")
 async def download_request_file(
     request_id: UUID,
-    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
     file_id: UUID | None = None,
 ):
@@ -154,11 +152,10 @@ async def download_request_file(
     return _attachment_response(media, body)
 
 
-@router.patch("/admin/requests/{request_id}", response_model=RequestDetail)
+@admin_router.patch("/{request_id}", response_model=RequestDetail)
 async def update_request(
     request_id: UUID,
     body: RequestUpdate,
-    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
 ):
     try:
@@ -167,21 +164,18 @@ async def update_request(
         raise HTTPException(status_code=404, detail="Request not found") from None
 
 
-@router.get("/admin/requests/{request_id}/notes", response_model=list[RequestNoteRead])
-async def list_request_notes(
-    request_id: UUID, _current_session: CurrentSessionDep, service: RequestServiceDep
-):
+@admin_router.get("/{request_id}/notes", response_model=list[RequestNoteRead])
+async def list_request_notes(request_id: UUID, service: RequestServiceDep):
     try:
         return await service.list_notes(request_id)
     except RequestNotFoundError:
         raise HTTPException(status_code=404, detail="Request not found") from None
 
 
-@router.post("/admin/requests/{request_id}/notes", status_code=201, response_model=RequestNoteRead)
+@admin_router.post("/{request_id}/notes", status_code=201, response_model=RequestNoteRead)
 async def create_request_note(
     request_id: UUID,
     body: RequestNoteCreate,
-    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
 ):
     try:
@@ -190,12 +184,11 @@ async def create_request_note(
         raise HTTPException(status_code=404, detail="Request not found") from None
 
 
-@router.post(
-    "/admin/requests/{request_id}/notes/with-files", status_code=201, response_model=RequestNoteRead
+@admin_router.post(
+    "/{request_id}/notes/with-files", status_code=201, response_model=RequestNoteRead
 )
 async def create_request_note_with_files(
     request_id: UUID,
-    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
     text: Annotated[NoteText, Form()],
     file: Annotated[list[UploadFile], File()],
@@ -222,12 +215,11 @@ async def create_request_note_with_files(
             await upload.close()
 
 
-@router.get("/admin/requests/{request_id}/notes/{note_id}/files/{file_id}")
+@admin_router.get("/{request_id}/notes/{note_id}/files/{file_id}")
 async def download_request_note_file(
     request_id: UUID,
     note_id: UUID,
     file_id: UUID,
-    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
 ):
     try:
@@ -235,3 +227,6 @@ async def download_request_note_file(
     except RequestNotFoundError:
         raise HTTPException(status_code=404, detail="File not found") from None
     return _attachment_response(media, body)
+
+
+router.include_router(admin_router)

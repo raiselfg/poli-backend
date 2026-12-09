@@ -4,7 +4,8 @@ import json
 
 from botocore.exceptions import ClientError
 
-from app.storage.s3 import S3Storage, get_storage_settings
+from app.core.config import get_settings
+from app.storage.s3 import S3Storage
 
 PUBLIC_READ_SID = "PoliPublicObjectRead"
 
@@ -36,9 +37,8 @@ def allow_public_read(client, bucket: str) -> None:
     client.put_bucket_policy(Bucket=bucket, Policy=json.dumps(policy))
 
 
-def check_buckets() -> None:
-    settings = get_storage_settings()
-    storage = S3Storage(settings)
+def check_buckets(storage: S3Storage) -> None:
+    settings = storage.settings
     client = storage.client
     for bucket in (settings.s3_public_bucket, settings.s3_private_bucket):
         try:
@@ -52,7 +52,7 @@ def check_buckets() -> None:
 
 
 def main() -> None:
-    settings = get_storage_settings()
+    settings = get_settings()
     storage = S3Storage(settings)
     allow_public_read(storage.client, settings.s3_public_bucket)
     print("Enabled anonymous reads for the catalog bucket.")

@@ -1,6 +1,6 @@
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
-from app.api.dependencies import ContactServiceDep, CurrentSessionDep, SettingsDep
+from app.api.dependencies import ContactServiceDep, SettingsDep, get_current_session
 from app.api.revalidation import schedule_revalidation
 from app.schemas.contact import ContactRead, ContactUpdate
 from app.services.contact import ContactNotFoundError
@@ -16,10 +16,13 @@ async def get_contacts(service: ContactServiceDep):
         raise HTTPException(status_code=404, detail="Contacts not found") from None
 
 
-@router.patch("/admin/contacts", response_model=ContactRead)
+@router.patch(
+    "/admin/contacts",
+    response_model=ContactRead,
+    dependencies=[Depends(get_current_session)],
+)
 async def update_contacts(
     body: ContactUpdate,
-    _current_session: CurrentSessionDep,
     service: ContactServiceDep,
     background_tasks: BackgroundTasks,
     settings: SettingsDep,

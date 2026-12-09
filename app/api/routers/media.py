@@ -1,26 +1,29 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 
-from app.api.dependencies import CurrentSessionDep, MediaServiceDep, SettingsDep
+from app.api.dependencies import MediaServiceDep, SettingsDep, get_current_session
 from app.api.files import FileTooLargeError, InvalidFileError, check_file
 from app.api.revalidation import schedule_revalidation
 from app.schemas.media import AltText, MediaRead, MediaUpdate
 from app.services.media import MediaInUseError, MediaNotFoundError
 from app.storage.catalog_images import InvalidCatalogImageError
 
-router = APIRouter(prefix="/admin/media", tags=["media"])
+router = APIRouter(
+    prefix="/admin/media",
+    tags=["media"],
+    dependencies=[Depends(get_current_session)],
+)
 
 
 @router.get("", response_model=list[MediaRead])
-async def list_media(_current_session: CurrentSessionDep, service: MediaServiceDep):
+async def list_media(service: MediaServiceDep):
     return await service.list()
 
 
 @router.post("", response_model=MediaRead, status_code=201)
 async def upload_media(
-    _current_session: CurrentSessionDep,
     service: MediaServiceDep,
     file: Annotated[UploadFile, File()],
     alt: Annotated[AltText, Form()],
@@ -44,7 +47,6 @@ async def upload_media(
 async def update_media(
     media_id: UUID,
     body: MediaUpdate,
-    _current_session: CurrentSessionDep,
     service: MediaServiceDep,
     background_tasks: BackgroundTasks,
     settings: SettingsDep,
@@ -60,7 +62,6 @@ async def update_media(
 @router.delete("/{media_id}", status_code=204)
 async def delete_media(
     media_id: UUID,
-    _current_session: CurrentSessionDep,
     service: MediaServiceDep,
     background_tasks: BackgroundTasks,
     settings: SettingsDep,

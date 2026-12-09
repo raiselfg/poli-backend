@@ -11,7 +11,8 @@ from app.models.media import Media
 from app.schemas.category import CategoryCreate, CategoryUpdate
 from app.services.category import CategoryService, InvalidCategoryOrderError
 from app.services.media import MediaService
-from app.storage.s3 import S3Storage, StorageSettings
+from app.storage.s3 import S3Storage
+from tests.fakes import make_settings
 from tests.test_auth_integration import database, migrate_database, settings  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
@@ -23,14 +24,7 @@ pytestmark = pytest.mark.skipif(
 async def test_category_visibility_gallery_and_order(database):  # noqa: F811
     category_ids = []
     media_ids = [uuid4(), uuid4()]
-    storage_settings = StorageSettings(
-        _env_file=None,
-        s3_endpoint_url="https://cdn.example.com",
-        s3_access_key_id="test-key",
-        s3_secret_access_key="test-secret",
-        s3_public_bucket="public",
-        s3_private_bucket="private",
-    )
+    storage_settings = make_settings(s3_endpoint_url="https://cdn.example.com")
     async with database.session_factory() as db:
         db.add_all(
             [

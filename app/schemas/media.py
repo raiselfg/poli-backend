@@ -2,20 +2,9 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
-
-def _alt_not_blank(value: str) -> str:
-    if not value.strip():
-        raise ValueError("Alt must not be blank")
-    return value
-
-
-AltText = Annotated[
-    str,
-    StringConstraints(min_length=1, max_length=200),
-    AfterValidator(_alt_not_blank),
-]
+AltText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 class MediaRead(BaseModel):

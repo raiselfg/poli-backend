@@ -12,12 +12,6 @@ from pydantic import (
 )
 
 
-def _not_blank(value: str) -> str:
-    if not value.strip():
-        raise ValueError("Title must not be blank")
-    return value
-
-
 def _unique_media_ids(value: list[UUID]) -> list[UUID]:
     if len(value) != len(set(value)):
         raise ValueError("Media IDs must be unique")
@@ -28,7 +22,7 @@ Slug = Annotated[
     str,
     StringConstraints(min_length=1, max_length=120, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$"),
 ]
-Title = Annotated[str, StringConstraints(min_length=1, max_length=160), AfterValidator(_not_blank)]
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 MediaIds = Annotated[list[UUID], AfterValidator(_unique_media_ids)]
 
 
@@ -83,7 +77,7 @@ class CategoryUpdate(BaseModel):
     sort_order: Annotated[int, Field(ge=0)] | None = None
     media_ids: MediaIds | None = Field(default=None, alias="mediaIds")
 
-    @field_validator("slug", "title", "description", "is_published", "sort_order", "media_ids")
+    @field_validator("*")
     @classmethod
     def reject_null(cls, value):
         if value is None:
