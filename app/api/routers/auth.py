@@ -19,19 +19,21 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/register", status_code=201, response_model=UserRead)
-async def register(body: Credentials, auth: AuthServiceDep, settings: SettingsDep):
+async def register(body: Credentials, service: AuthServiceDep, settings: SettingsDep):
     if settings.is_register_disable:
         raise HTTPException(status_code=403, detail="Register is disabled now")
     try:
-        return await auth.register(body.login, body.password.get_secret_value())
+        return await service.register(body.login, body.password.get_secret_value())
     except LoginAlreadyExistsError:
         raise HTTPException(status_code=409, detail="Login already taken") from None
 
 
 @router.post("/login", response_model=UserRead)
-async def login(body: Credentials, response: Response, auth: AuthServiceDep, settings: SettingsDep):
+async def login(
+    body: Credentials, response: Response, service: AuthServiceDep, settings: SettingsDep
+):
     try:
-        user, token = await auth.login(body.login, body.password.get_secret_value())
+        user, token = await service.login(body.login, body.password.get_secret_value())
     except InvalidCredentialsError:
         raise HTTPException(status_code=401, detail="Invalid login or password") from None
     set_session_cookie(response, settings, token)
@@ -40,10 +42,10 @@ async def login(body: Credentials, response: Response, auth: AuthServiceDep, set
 
 @router.post("/logout", status_code=204)
 async def logout(
-    response: Response, auth: AuthServiceDep, token: SessionTokenDep, settings: SettingsDep
+    response: Response, service: AuthServiceDep, token: SessionTokenDep, settings: SettingsDep
 ):
     try:
-        await auth.logout(token)
+        await service.logout(token)
     except AuthenticationRequiredError:
         raise HTTPException(status_code=401, detail="Authentication required") from None
     clear_session_cookie(response, settings)

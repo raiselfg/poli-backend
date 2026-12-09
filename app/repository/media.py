@@ -4,7 +4,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.media import CATALOG_PREFIX, CategoryMedia, Media
-from app.models.request import RequestAttachment
 
 
 class MediaRepository:
@@ -15,11 +14,6 @@ class MediaRepository:
         stmt = select(Media).where(Media.id.in_(ids))
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
-
-    async def used_by_requests(self, ids: list[UUID]) -> set[UUID]:
-        stmt = select(RequestAttachment.media_id).where(RequestAttachment.media_id.in_(ids))
-        result = await self.db.execute(stmt)
-        return set(result.scalars().all())
 
     async def by_id(self, media_id: UUID, *, lock: bool = False) -> Media | None:
         return await self.db.get(Media, media_id, with_for_update=lock)

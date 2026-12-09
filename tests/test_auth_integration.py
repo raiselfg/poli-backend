@@ -60,6 +60,7 @@ def migrate_database(settings):
         "ALLOWED_ORIGINS": json.dumps(settings.allowed_origins),
         "ALLOW_INSECURE_COOKIES": "false",
         "SESSION_TTL_SECONDS": str(settings.session_ttl_seconds),
+        "IS_REGISTER_DISABLE": str(settings.is_register_disable).lower(),
     }
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], env=env, check=True)
 
@@ -169,7 +170,9 @@ async def test_logout_cannot_be_undone_by_inflight_session_refresh(
         fill = AuthService(fill_db, settings)
         logout = AuthService(logout_db, settings)
         fill_started, resume_fill, logout_started = (
-            asyncio.Event(), asyncio.Event(), asyncio.Event()
+            asyncio.Event(),
+            asyncio.Event(),
+            asyncio.Event(),
         )
         if phase == "selected":
             target, method = fill.sessions, "get_active"
@@ -220,7 +223,8 @@ async def test_logout_cannot_be_undone_by_inflight_session_refresh(
             await asyncio.gather(*tasks, return_exceptions=True)
     async with database.session_factory() as db:
         stmt = select(Session).where(Session.token_hash == token_hash(token))
-        session = await db.scalar(stmt)
+        result = await db.execute(stmt)
+        session = result.scalar_one_or_none()
         assert session is None
         with pytest.raises(AuthenticationRequiredError):
             await AuthService(db, settings).verify_session(token)

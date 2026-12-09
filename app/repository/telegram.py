@@ -10,8 +10,8 @@ class TelegramRepository:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def get(self, *, for_update: bool = False) -> TelegramBinding:
-        return await self.db.get_one(TelegramBinding, 1, with_for_update=for_update)
+    async def get(self, *, lock: bool = False) -> TelegramBinding:
+        return await self.db.get_one(TelegramBinding, 1, with_for_update=lock)
 
     async def connect(
         self,

@@ -1,12 +1,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 
 from app.api.dependencies import CurrentSessionDep, MediaServiceDep, SettingsDep
 from app.api.files import FileTooLargeError, InvalidFileError, check_file
 from app.api.revalidation import schedule_revalidation
-from app.schemas.media import MediaRead, MediaUpdate
+from app.schemas.media import AltText, MediaRead, MediaUpdate
 from app.services.media import MediaInUseError, MediaNotFoundError
 from app.storage.catalog_images import InvalidCatalogImageError
 
@@ -23,10 +23,8 @@ async def upload_media(
     _current_session: CurrentSessionDep,
     service: MediaServiceDep,
     file: Annotated[UploadFile, File()],
-    alt: Annotated[str, Form(min_length=1, max_length=200)],
+    alt: Annotated[AltText, Form()],
 ):
-    if not alt.strip():
-        raise HTTPException(status_code=422, detail="Alt must not be blank")
     try:
         checked = await check_file(file, images_only=True)
     except FileTooLargeError:
@@ -75,4 +73,3 @@ async def delete_media(
     except MediaInUseError:
         raise HTTPException(status_code=409, detail="Media is in use") from None
     schedule_revalidation(background_tasks, settings, "catalog")
-    return Response(status_code=204)

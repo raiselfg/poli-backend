@@ -9,10 +9,6 @@ class ContactNotFoundError(Exception):
     pass
 
 
-class InvalidContactError(Exception):
-    pass
-
-
 class ContactService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -26,10 +22,7 @@ class ContactService:
 
     async def update(self, body: ContactUpdate) -> Contact:
         contact = await self.get()
-        values = body.model_dump(exclude_unset=True)
-        if any(value is None for value in values.values()):
-            raise InvalidContactError
-        for key, value in values.items():
+        for key, value in body.model_dump(exclude_unset=True).items():
             setattr(contact, key, value)
         await self.db.commit()
         await self.db.refresh(contact)

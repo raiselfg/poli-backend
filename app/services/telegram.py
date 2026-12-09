@@ -23,12 +23,17 @@ class TelegramNotConfiguredError(Exception):
     pass
 
 
+def _bot_token_hash(token: str) -> str:
+    # Keep quote() to stay compatible with bot_token_hash values already stored in the database.
+    return token_hash(quote(token))
+
+
 class TelegramService:
-    def __init__(self, db: AsyncSession, token: str, proxy_url: SecretStr | None = None):
+    def __init__(self, db: AsyncSession, token: str | None, proxy_url: SecretStr | None = None):
         self.db = db
         self.bindings = TelegramRepository(db)
         self.bot = TelegramBot(token, proxy_url) if token else None
-        self.bot_token_hash = token_hash(quote(token)) if token else None
+        self.bot_token_hash = _bot_token_hash(token) if token else None
 
     async def status(self) -> TelegramStatus:
         if self.bot is None:
@@ -43,7 +48,7 @@ class TelegramService:
             raise TelegramNotConfiguredError
         username = await self.bot.username()
         code = new_token()
-        binding = await self.bindings.get(for_update=True)
+        binding = await self.bindings.get(lock=True)
         binding.link_hash = token_hash(f"{self.bot_token_hash}:{code}")
         binding.link_expires_at = utc_now() + timedelta(minutes=10)
         binding.link_admin_origin = admin_origin
@@ -123,7 +128,7 @@ class TelegramService:
             logger.warning("Could not send Telegram connection confirmation: %s", exc)
 
     async def disconnect(self) -> TelegramStatus:
-        binding = await self.bindings.get(for_update=True)
+        binding = await self.bindings.get(lock=True)
         binding.chat_id = None
         binding.admin_origin = None
         binding.bot_token_hash = None
@@ -171,7 +176,7 @@ async def notify_new_request(
         async with sessions() as db:
             binding = await TelegramRepository(db).get()
             chat_id = binding.chat_id
-            if chat_id is None or binding.bot_token_hash != token_hash(quote(token)):
+            if chat_id is None or binding.bot_token_hash != _bot_token_hash(token):
                 return
             origin = binding.admin_origin
             request = await RequestRepository(db).by_id(created.id)

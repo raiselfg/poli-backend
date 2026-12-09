@@ -1,7 +1,7 @@
 import re
 import tempfile
+import warnings
 import zipfile
-from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import BinaryIO
 
@@ -10,8 +10,10 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.schemas.request import MAX_REQUEST_FILE_SIZE as MAX_REQUEST_FILE_SIZE
+from app.services.request import AttachmentUpload
+from app.storage.catalog_images import MAX_IMAGE_PIXELS
 
-Image.MAX_IMAGE_PIXELS = None
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 MAX_REQUEST_FILES = 3
@@ -28,29 +30,29 @@ class FileTooLargeError(Exception):
     pass
 
 
-@dataclass
-class CheckedFile:
-    stream: BinaryIO
-    original_name: str
-    mime_type: str
-    size: int
-    width: int | None = None
-    height: int | None = None
-
-
 def inspect_file(
     file: BinaryIO, name: str, images_only: bool
 ) -> tuple[str, int | None, int | None]:
     suffix = PurePosixPath(name).suffix.lower()
     if suffix in IMAGE_TYPES:
         try:
-            with Image.open(file) as image:
-                if image.format != IMAGE_TYPES[suffix]:
-                    raise InvalidFileError
-                width, height = image.size
-                image.verify()
-                return IMAGE_MIMES[image.format], width, height
-        except OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(file) as image:
+                    if image.format != IMAGE_TYPES[suffix]:
+                        raise InvalidFileError
+                    width, height = image.size
+                    if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+                        raise InvalidFileError
+                    image.verify()
+                    return IMAGE_MIMES[image.format], width, height
+        except (
+            OSError,
+            ValueError,
+            UnidentifiedImageError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+        ):
             raise InvalidFileError from None
     if images_only:
         raise InvalidFileError
@@ -82,7 +84,7 @@ def inspect_file(
 
 async def check_file(
     upload: UploadFile, *, images_only: bool, max_size: int = MAX_FILE_SIZE
-) -> CheckedFile:
+) -> AttachmentUpload:
     name = PurePosixPath((upload.filename or "").replace("\\", "/")).name
     if not name or len(name) > 255 or any(ord(char) < 32 for char in name):
         raise InvalidFileError
@@ -102,7 +104,7 @@ async def check_file(
         stream.seek(0)
         mime_type, width, height = await run_in_threadpool(inspect_file, stream, name, images_only)
         stream.seek(0)
-        return CheckedFile(stream, name, mime_type, size, width, height)
+        return AttachmentUpload(stream, name, mime_type, size, width, height)
     except BaseException:
         stream.close()
         raise

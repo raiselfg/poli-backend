@@ -53,6 +53,19 @@ class RequestRepository:
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
+    async def file(self, request_id: UUID, file_id: UUID | None = None) -> Media | None:
+        stmt = (
+            select(Media)
+            .join(RequestAttachment, Media.id == RequestAttachment.media_id)
+            .where(RequestAttachment.request_id == request_id)
+            .order_by(RequestAttachment.position)
+            .limit(1)
+        )
+        if file_id is not None:
+            stmt = stmt.where(Media.id == file_id)
+        result = await self.db.execute(stmt)
+        return result.scalar_one_or_none()
+
     def add(self, request: Request) -> None:
         self.db.add(request)
 

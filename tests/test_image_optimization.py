@@ -4,8 +4,13 @@ import pytest
 from PIL import Image
 from starlette.datastructures import UploadFile
 
-from app.api.files import check_file
-from app.storage.catalog_images import encode_catalog_variants
+from app.api.files import InvalidFileError, check_file
+from app.storage.catalog_images import (
+    MAX_IMAGE_FRAMES,
+    MAX_IMAGE_PIXELS,
+    InvalidCatalogImageError,
+    encode_catalog_variants,
+)
 
 
 def test_optimization_resizes_rotated_jpeg_and_removes_metadata():
@@ -107,3 +112,35 @@ def test_optimization_preserves_palette_transparency():
     for variant in encode_catalog_variants(source):
         with variant.stream as stream, Image.open(stream) as result:
             assert result.convert("RGBA").getpixel((0, 0))[3] == 0
+
+
+async def test_rejects_oversized_pixel_image_and_excessive_frames(monkeypatch):
+    source = BytesIO()
+    Image.new("RGB", (100, 100), "red").save(source, format="PNG")
+    contents = source.getvalue()
+
+    import app.api.files as files_module
+    import app.storage.catalog_images as catalog_images_module
+
+    monkeypatch.setattr(files_module, "MAX_IMAGE_PIXELS", 5000)
+    monkeypatch.setattr(catalog_images_module, "MAX_IMAGE_PIXELS", 5000)
+
+    upload = UploadFile(filename="huge.png", file=BytesIO(contents))
+    try:
+        with pytest.raises(InvalidFileError):
+            await check_file(upload, images_only=True)
+    finally:
+        await upload.close()
+
+    with pytest.raises(InvalidCatalogImageError):
+        encode_catalog_variants(BytesIO(contents))
+
+    assert MAX_IMAGE_PIXELS == 40_000_000
+    animated = BytesIO()
+    frames = [Image.new("RGB", (10, 10), color) for color in ("red", "blue", "green")]
+    frames[0].save(animated, format="WEBP", save_all=True, append_images=frames[1:])
+    monkeypatch.setattr(catalog_images_module, "MAX_IMAGE_PIXELS", 40_000_000)
+    monkeypatch.setattr(catalog_images_module, "MAX_IMAGE_FRAMES", 2)
+    assert MAX_IMAGE_FRAMES == 100
+    with pytest.raises(InvalidCatalogImageError):
+        encode_catalog_variants(animated)

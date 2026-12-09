@@ -90,8 +90,9 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
             )
             assert updated_contact.status_code == 200
             response = await client.post(
-                "/api/v1/admin/media", data={"alt": "Изображение"},
-                files={"file": ("image.png", image.getvalue(), "image/png")}
+                "/api/v1/admin/media",
+                data={"alt": "Изображение"},
+                files={"file": ("image.png", image.getvalue(), "image/png")},
             )
             assert response.status_code == 201, response.text
             media_id = response.json()["id"]
@@ -130,8 +131,9 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
                     assert "immutable" in variant.headers["cache-control"]
             assert (await client.delete(f"/api/v1/admin/media/{media_id}")).status_code == 409
             invalid = await client.post(
-                "/api/v1/admin/media", data={"alt": "Изображение"},
-                files={"file": ("fake.png", b"not an image", "image/png")}
+                "/api/v1/admin/media",
+                data={"alt": "Изображение"},
+                files={"file": ("fake.png", b"not an image", "image/png")},
             )
             assert invalid.status_code == 415
             too_large = await client.post(
@@ -183,8 +185,7 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
                 ("drawing.dwg", b"AC1027test", "application/acad"),
             ]
             uploads = [
-                (name, data.ljust(5 * 1024 * 1024, b"\x00"), mime)
-                for name, data, mime in uploads
+                (name, data.ljust(5 * 1024 * 1024, b"\x00"), mime) for name, data, mime in uploads
             ]
             response = await client.post(
                 "/api/v1/requests",
@@ -209,17 +210,23 @@ async def test_site_flow(database, settings, register, monkeypatch):  # noqa: F8
             upload_path = notes_path + "/with-files"
             pdf = b"%PDF-1.4\n"
             small_pdfs = [("file", (f"{index}.pdf", pdf)) for index in range(6)]
-            assert (await client.post(
-                upload_path, data={"text": "Слишком много"}, files=small_pdfs
-            )).status_code == 400
-            assert (await client.post(
-                upload_path, data={"text": "Неподдерживаемый файл"},
-                files=[("file", ("notes.txt", b"text"))],
-            )).status_code == 415
-            assert (await client.post(
-                upload_path, data={"text": "Слишком большой"},
-                files=[("file", ("large.pdf", pdf.ljust(5 * 1024 * 1024 + 1)))],
-            )).status_code == 413
+            assert (
+                await client.post(upload_path, data={"text": "Слишком много"}, files=small_pdfs)
+            ).status_code == 400
+            assert (
+                await client.post(
+                    upload_path,
+                    data={"text": "Неподдерживаемый файл"},
+                    files=[("file", ("notes.txt", b"text"))],
+                )
+            ).status_code == 415
+            assert (
+                await client.post(
+                    upload_path,
+                    data={"text": "Слишком большой"},
+                    files=[("file", ("large.pdf", pdf.ljust(5 * 1024 * 1024 + 1)))],
+                )
+            ).status_code == 413
             assert len((await client.get(notes_path)).json()) == 2
             note_with_files = await client.post(
                 upload_path,

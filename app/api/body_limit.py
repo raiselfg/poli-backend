@@ -12,7 +12,7 @@ from app.api.files import (
 )
 
 MULTIPART_OVERHEAD = 1024 * 1024
-NOTE_UPLOAD_PATH = re.compile(r"/api/v1/admin/requests/[^/]+/notes/with-files/?")
+NOTE_UPLOAD_PATH = re.compile(r"/api/v1/admin/requests/[^/]+/notes/with-files")
 UPLOAD_LIMITS = {
     "/api/v1/requests": MAX_REQUEST_FILES * MAX_REQUEST_FILE_SIZE + MULTIPART_OVERHEAD,
     "/api/v1/admin/media": MAX_FILE_SIZE + MULTIPART_OVERHEAD,
@@ -41,8 +41,9 @@ class UploadBodyLimitMiddleware:
         if scope["type"] != "http" or scope["method"] != "POST":
             await self.app(scope, receive, send)
             return
-        limit = UPLOAD_LIMITS.get(scope["path"])
-        if NOTE_UPLOAD_PATH.fullmatch(scope["path"]):
+        path = scope["path"].rstrip("/") or "/"
+        limit = UPLOAD_LIMITS.get(path)
+        if NOTE_UPLOAD_PATH.fullmatch(path):
             limit = MAX_REQUEST_NOTE_FILES * MAX_REQUEST_FILE_SIZE + MULTIPART_OVERHEAD
         if limit is None:
             await self.app(scope, receive, send)

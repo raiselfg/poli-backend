@@ -135,9 +135,7 @@ async def test_failed_commit_does_not_return_current_session(auth, db_result):
 async def test_verification_returns_session_with_its_user(auth, db_result):
     now = datetime(2026, 11, 2, tzinfo=UTC)
     user = User(id=uuid4(), login="User", created_at=now)
-    session = Session(
-        id=uuid4(), user_id=user.id, expires_at=now + timedelta(days=30)
-    )
+    session = Session(id=uuid4(), user_id=user.id, expires_at=now + timedelta(days=30))
     db_result.scalar_one_or_none.side_effect = [session, session]
     auth.db.get.return_value = user
 

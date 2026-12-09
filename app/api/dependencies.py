@@ -15,6 +15,8 @@ from app.services.request import RequestService
 from app.services.telegram import TelegramService
 from app.storage.s3 import get_s3_storage, get_storage_settings
 
+DbDep = Annotated[AsyncSession, Depends(get_db)]
+
 
 def get_app_settings(request: Request) -> Settings:
     return request.app.state.settings
@@ -23,11 +25,8 @@ def get_app_settings(request: Request) -> Settings:
 SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 
 
-def get_auth_service(
-    session: Annotated[AsyncSession, Depends(get_db)],
-    settings: SettingsDep,
-) -> AuthService:
-    return AuthService(session, settings)
+def get_auth_service(db: DbDep, settings: SettingsDep) -> AuthService:
+    return AuthService(db, settings)
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
@@ -56,40 +55,38 @@ async def get_current_session(
 CurrentSessionDep = Annotated[CurrentSession, Depends(get_current_session)]
 
 
-def get_contact_service(session: Annotated[AsyncSession, Depends(get_db)]) -> ContactService:
-    return ContactService(session)
+def get_contact_service(db: DbDep) -> ContactService:
+    return ContactService(db)
 
 
 ContactServiceDep = Annotated[ContactService, Depends(get_contact_service)]
 
 
-def get_category_service(session: Annotated[AsyncSession, Depends(get_db)]) -> CategoryService:
-    return CategoryService(session, get_storage_settings())
+def get_category_service(db: DbDep) -> CategoryService:
+    return CategoryService(db, get_storage_settings())
 
 
 CategoryServiceDep = Annotated[CategoryService, Depends(get_category_service)]
 
 
-def get_media_service(session: Annotated[AsyncSession, Depends(get_db)]) -> MediaService:
-    return MediaService(session, get_s3_storage(get_storage_settings()))
+def get_media_service(db: DbDep) -> MediaService:
+    return MediaService(db, get_s3_storage(get_storage_settings()))
 
 
 MediaServiceDep = Annotated[MediaService, Depends(get_media_service)]
 
 
-def get_request_service(session: Annotated[AsyncSession, Depends(get_db)]) -> RequestService:
-    return RequestService(session, get_s3_storage(get_storage_settings()))
+def get_request_service(db: DbDep) -> RequestService:
+    return RequestService(db, get_s3_storage(get_storage_settings()))
 
 
 RequestServiceDep = Annotated[RequestService, Depends(get_request_service)]
 
 
-def get_telegram_service(
-    session: Annotated[AsyncSession, Depends(get_db)], settings: SettingsDep
-) -> TelegramService:
+def get_telegram_service(db: DbDep, settings: SettingsDep) -> TelegramService:
     token = settings.telegram_bot_token
     return TelegramService(
-        session, token.get_secret_value() if token else "", settings.telegram_proxy_url
+        db, token.get_secret_value() if token else None, settings.telegram_proxy_url
     )
 
 

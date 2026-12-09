@@ -129,5 +129,5 @@ class AuthService:
         session_id = await self.sessions.delete_active(token_hash(token), utc_now())
         if session_id is None:
             raise AuthenticationRequiredError("Authentication required")
-            
+
         await self.db.commit()

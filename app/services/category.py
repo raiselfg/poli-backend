@@ -111,8 +111,6 @@ class CategoryService:
             not item.object_key.startswith(CATALOG_PREFIX) for item in media
         ):
             raise InvalidCategoryMediaError
-        if await self.media.used_by_requests(ids):
-            raise InvalidCategoryMediaError
 
     def _response(self, category: Category, images: list[Media]) -> CategoryAdmin:
         return CategoryAdmin(

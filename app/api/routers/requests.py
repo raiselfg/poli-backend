@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
 from uuid import UUID
 
@@ -20,25 +20,51 @@ from app.api.files import (
     MAX_REQUEST_FILE_SIZE,
     MAX_REQUEST_FILES,
     MAX_REQUEST_NOTE_FILES,
-    CheckedFile,
     FileTooLargeError,
     InvalidFileError,
     check_file,
 )
+from app.models.media import Media
 from app.schemas.request import (
+    NoteText,
     RequestCreated,
     RequestDetail,
     RequestListItem,
+    RequestName,
     RequestNoteCreate,
     RequestNoteRead,
+    RequestPhone,
     RequestStatus,
     RequestUpdate,
 )
-from app.services.request import OptimizedAttachmentTooLargeError, RequestNotFoundError
+from app.services.request import (
+    AttachmentUpload,
+    OptimizedAttachmentTooLargeError,
+    RequestNotFoundError,
+)
 from app.services.telegram import notify_new_request
 from app.storage.catalog_images import InvalidCatalogImageError
 
 router = APIRouter(tags=["requests"])
+
+
+def _attachment_response(media: Media, body: Any) -> StreamingResponse:
+    async def chunks():
+        try:
+            while chunk := await run_in_threadpool(body.read, 64 * 1024):
+                yield chunk
+        finally:
+            await run_in_threadpool(body.close)
+
+    filename = quote(media.original_name, safe="")
+    return StreamingResponse(
+        chunks(),
+        media_type=media.mime_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.post("/requests", status_code=201, response_model=RequestCreated)
@@ -47,15 +73,13 @@ async def create_request(
     settings: SettingsDep,
     request: Request,
     background_tasks: BackgroundTasks,
-    name: Annotated[str, Form(min_length=1, max_length=100)],
-    phone: Annotated[str, Form(min_length=1, max_length=40)],
+    name: Annotated[RequestName, Form()],
+    phone: Annotated[RequestPhone, Form()],
     comment: Annotated[str | None, Form()] = None,
     file: Annotated[list[UploadFile] | None, File()] = None,
 ):
-    if not name.strip() or not phone.strip():
-        raise HTTPException(status_code=422, detail="Name and phone must not be blank")
     uploads = file or []
-    checked: list[CheckedFile] = []
+    checked: list[AttachmentUpload] = []
     try:
         if len(uploads) > MAX_REQUEST_FILES:
             raise HTTPException(status_code=400, detail="Too many files")
@@ -63,11 +87,7 @@ async def create_request(
             checked.append(
                 await check_file(upload, images_only=False, max_size=MAX_REQUEST_FILE_SIZE)
             )
-        files = [
-            (item.stream, item.original_name, item.mime_type, item.size, item.width, item.height)
-            for item in checked
-        ]
-        created = await service.create(name, phone, comment, files)
+        created = await service.create(name, phone, comment, checked)
         token = settings.telegram_bot_token
         if token:
             background_tasks.add_task(
@@ -122,8 +142,8 @@ async def get_request(
 @router.get("/admin/requests/{request_id}/file")
 async def download_request_file(
     request_id: UUID,
+    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
-    current_session: CurrentSessionDep,
     file_id: UUID | None = None,
 ):
     try:
@@ -131,33 +151,14 @@ async def download_request_file(
     except RequestNotFoundError:
         raise HTTPException(status_code=404, detail="File not found") from None
 
-    return attachment_response(media, body)
-
-
-def attachment_response(media, body) -> StreamingResponse:
-    async def chunks():
-        try:
-            while chunk := await run_in_threadpool(body.read, 64 * 1024):
-                yield chunk
-        finally:
-            await run_in_threadpool(body.close)
-
-    filename = quote(media.original_name, safe="")
-    return StreamingResponse(
-        chunks(),
-        media_type=media.mime_type,
-        headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
-            "Cache-Control": "private, no-store",
-        },
-    )
+    return _attachment_response(media, body)
 
 
 @router.patch("/admin/requests/{request_id}", response_model=RequestDetail)
 async def update_request(
     request_id: UUID,
     body: RequestUpdate,
-    current_session: CurrentSessionDep,
+    _current_session: CurrentSessionDep,
     service: RequestServiceDep,
 ):
     try:
@@ -196,13 +197,10 @@ async def create_request_note_with_files(
     request_id: UUID,
     _current_session: CurrentSessionDep,
     service: RequestServiceDep,
-    text: Annotated[str, Form(min_length=1)],
+    text: Annotated[NoteText, Form()],
     file: Annotated[list[UploadFile], File()],
 ):
-    clean_text = text.strip()
-    if not clean_text:
-        raise HTTPException(status_code=422, detail="Note must not be blank")
-    checked: list[CheckedFile] = []
+    checked: list[AttachmentUpload] = []
     try:
         if len(file) > MAX_REQUEST_NOTE_FILES:
             raise HTTPException(status_code=400, detail="Too many files")
@@ -210,14 +208,10 @@ async def create_request_note_with_files(
             checked.append(
                 await check_file(upload, images_only=False, max_size=MAX_REQUEST_FILE_SIZE)
             )
-        files = [
-            (item.stream, item.original_name, item.mime_type, item.size, item.width, item.height)
-            for item in checked
-        ]
-        return await service.add_note(request_id, clean_text, files)
-    except (FileTooLargeError, OptimizedAttachmentTooLargeError):
+        return await service.add_note(request_id, text, checked)
+    except FileTooLargeError, OptimizedAttachmentTooLargeError:
         raise HTTPException(status_code=413, detail="File too large") from None
-    except (InvalidFileError, InvalidCatalogImageError):
+    except InvalidFileError, InvalidCatalogImageError:
         raise HTTPException(status_code=415, detail="Unsupported file") from None
     except RequestNotFoundError:
         raise HTTPException(status_code=404, detail="Request not found") from None
@@ -240,4 +234,4 @@ async def download_request_note_file(
         media, body = await service.note_file(request_id, note_id, file_id)
     except RequestNotFoundError:
         raise HTTPException(status_code=404, detail="File not found") from None
-    return attachment_response(media, body)
+    return _attachment_response(media, body)

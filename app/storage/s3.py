@@ -1,5 +1,8 @@
+import asyncio
+import logging
+from collections.abc import Coroutine
 from functools import lru_cache
-from threading import Lock
+from typing import Any, BinaryIO
 from urllib.parse import urlsplit
 
 import boto3
@@ -8,9 +11,13 @@ from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.concurrency import run_in_threadpool
 
+logger = logging.getLogger(__name__)
+
 
 class StorageSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True, frozen=True
+    )
 
     s3_endpoint_url: str
     s3_public_url: str | None = None
@@ -69,7 +76,13 @@ class S3Storage:
         )
 
     async def upload(
-        self, bucket: str, key: str, file, mime_type: str, *, cache_control: str | None = None
+        self,
+        bucket: str,
+        key: str,
+        file: BinaryIO,
+        mime_type: str,
+        *,
+        cache_control: str | None = None,
     ) -> None:
         headers = {"ContentType": mime_type}
         if cache_control is not None:
@@ -82,30 +95,41 @@ class S3Storage:
             ExtraArgs=headers,
         )
 
-    async def download(self, bucket: str, key: str, file) -> None:
+    async def download(self, bucket: str, key: str, file: BinaryIO) -> None:
         await run_in_threadpool(self.client.download_fileobj, bucket, key, file)
 
     async def delete(self, bucket: str, key: str) -> None:
         await run_in_threadpool(self.client.delete_object, Bucket=bucket, Key=key)
 
-    async def get(self, bucket: str, key: str):
+    async def get(self, bucket: str, key: str) -> dict[str, Any]:
         return await run_in_threadpool(self.client.get_object, Bucket=bucket, Key=key)
 
 
-_cached_storage: tuple[StorageSettings, S3Storage] | None = None
-_storage_lock = Lock()
+@lru_cache(maxsize=1)
+def _create_s3_storage(settings: StorageSettings) -> S3Storage:
+    return S3Storage(settings)
 
 
 def get_s3_storage(settings: StorageSettings | None = None) -> S3Storage:
-    global _cached_storage
-    resolved = settings or get_storage_settings()
-    cached = _cached_storage
-    if cached is not None and cached[0] == resolved:
-        return cached[1]
-    with _storage_lock:
-        cached = _cached_storage
-        if cached is not None and cached[0] == resolved:
-            return cached[1]
-        storage = S3Storage(resolved)
-        _cached_storage = (resolved, storage)
-        return storage
+    return _create_s3_storage(settings or get_storage_settings())
+
+
+async def gather_settled[T](*coros: Coroutine[Any, Any, T]) -> list[T]:
+    # Wait for all concurrent storage tasks to finish before any rollback cleanup runs.
+    results = await asyncio.gather(*coros, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return results
+
+
+async def delete_objects(storage: S3Storage, bucket: str, keys: list[str]) -> None:
+    if not keys:
+        return
+    results = await asyncio.gather(
+        *(storage.delete(bucket, key) for key in keys),
+        return_exceptions=True,
+    )
+    for key, result in zip(keys, results, strict=True):
+        if isinstance(result, BaseException):
+            logger.error("Failed to delete storage object %s/%s", bucket, key, exc_info=result)

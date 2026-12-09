@@ -1,6 +1,5 @@
-import asyncio
-import logging
-from typing import BinaryIO, get_args
+from dataclasses import dataclass
+from typing import Any, BinaryIO, get_args
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,11 +20,17 @@ from app.schemas.request import (
     RequestStatus,
 )
 from app.storage.catalog_images import CATALOG_IMAGE_SIZES, encode_catalog_variants
-from app.storage.s3 import S3Storage
+from app.storage.s3 import S3Storage, delete_objects, gather_settled
 
-logger = logging.getLogger(__name__)
 
-type AttachmentUpload = tuple[BinaryIO, str, str, int, int | None, int | None]
+@dataclass(frozen=True)
+class AttachmentUpload:
+    stream: BinaryIO
+    original_name: str
+    mime_type: str
+    size: int
+    width: int | None = None
+    height: int | None = None
 
 
 class RequestNotFoundError(Exception):
@@ -61,14 +66,10 @@ class RequestService:
         attachment_ids = [media_id for media_id, _ in pending]
         try:
             if pending:
-                results = await asyncio.gather(
-                    *(self._upload_attachment(media_id, file) for media_id, file in pending),
-                    return_exceptions=True,
-                )
-                for result in results:
-                    if isinstance(result, BaseException):
-                        raise result
-                    self.media.add(result)
+                for item in await gather_settled(
+                    *(self._upload_attachment(media_id, file) for media_id, file in pending)
+                ):
+                    self.media.add(item)
             self.requests.add(request)
             if attachment_ids:
                 await self.db.flush()
@@ -76,7 +77,11 @@ class RequestService:
             await self.db.commit()
         except BaseException:
             await self.db.rollback()
-            await self._cleanup_attachments(attachment_ids)
+            await delete_objects(
+                self.storage,
+                self.storage.settings.s3_private_bucket,
+                [f"requests/{media_id}" for media_id in attachment_ids],
+            )
             raise
         await self.db.refresh(request)
         return RequestCreated(
@@ -140,15 +145,12 @@ class RequestService:
             files=files,
         )
 
-    async def file(self, request_id: UUID, file_id: UUID | None = None):
-        uploads = await self.requests.files(request_id)
-        for media in uploads:
-            if file_id is None or media.id == file_id:
-                obj = await self.storage.get(
-                    self.storage.settings.s3_private_bucket, media.object_key
-                )
-                return media, obj["Body"]
-        raise RequestNotFoundError
+    async def file(self, request_id: UUID, file_id: UUID | None = None) -> tuple[Media, Any]:
+        media = await self.requests.file(request_id, file_id)
+        if media is None:
+            raise RequestNotFoundError
+        obj = await self.storage.get(self.storage.settings.s3_private_bucket, media.object_key)
+        return media, obj["Body"]
 
     async def update(self, request_id: UUID, status: str) -> RequestDetail:
         request = await self.get(request_id)
@@ -158,45 +160,27 @@ class RequestService:
         return await self.detail(request_id)
 
     async def _upload_attachment(self, media_id: UUID, file: AttachmentUpload) -> Media:
-        stream, name, mime_type, size, width, height = file
         media = Media(
             id=media_id,
             object_key=f"requests/{media_id}",
-            original_name=name,
-            mime_type=mime_type,
-            size_bytes=size,
-            width=width,
-            height=height,
+            original_name=file.original_name,
+            mime_type=file.mime_type,
+            size_bytes=file.size,
+            width=file.width,
+            height=file.height,
         )
         await self.storage.upload(
-            self.storage.settings.s3_private_bucket, media.object_key, stream, mime_type
+            self.storage.settings.s3_private_bucket, media.object_key, file.stream, file.mime_type
         )
         return media
 
-    async def _cleanup_attachments(self, media_ids: list[UUID]) -> None:
-        if not media_ids:
-            return
-        results = await asyncio.gather(
-            *(
-                self.storage.delete(self.storage.settings.s3_private_bucket, f"requests/{media_id}")
-                for media_id in media_ids
-            ),
-            return_exceptions=True,
-        )
-        for media_id, result in zip(media_ids, results, strict=True):
-            if isinstance(result, BaseException):
-                logger.error(
-                    "Failed to clean up request attachment %s", media_id, exc_info=result
-                )
-
     async def _upload_note_attachment(self, media_id: UUID, file: AttachmentUpload) -> Media:
-        stream, name, mime_type, *_ = file
-        if not mime_type.startswith("image/"):
+        if not file.mime_type.startswith("image/"):
             return await self._upload_attachment(media_id, file)
 
         (optimized,) = await run_in_threadpool(
             encode_catalog_variants,
-            stream,
+            file.stream,
             (CATALOG_IMAGE_SIZES[-1],),
             preserve_format=True,
         )
@@ -205,13 +189,13 @@ class RequestService:
                 raise OptimizedAttachmentTooLargeError
             return await self._upload_attachment(
                 media_id,
-                (
-                    optimized.stream,
-                    name,
-                    mime_type,
-                    optimized.size,
-                    optimized.width,
-                    optimized.height,
+                AttachmentUpload(
+                    stream=optimized.stream,
+                    original_name=file.original_name,
+                    mime_type=file.mime_type,
+                    size=optimized.size,
+                    width=optimized.width,
+                    height=optimized.height,
                 ),
             )
 
@@ -250,15 +234,11 @@ class RequestService:
         attachments: list[Media] = []
         try:
             if pending:
-                results = await asyncio.gather(
-                    *(self._upload_note_attachment(media_id, file) for media_id, file in pending),
-                    return_exceptions=True,
+                attachments = await gather_settled(
+                    *(self._upload_note_attachment(media_id, file) for media_id, file in pending)
                 )
-                for result in results:
-                    if isinstance(result, BaseException):
-                        raise result
-                    self.media.add(result)
-                    attachments.append(result)
+                for item in attachments:
+                    self.media.add(item)
             self.notes.add(note)
             if attachments:
                 await self.db.flush()
@@ -266,12 +246,16 @@ class RequestService:
             await self.db.commit()
         except BaseException:
             await self.db.rollback()
-            await self._cleanup_attachments(attempted_ids)
+            await delete_objects(
+                self.storage,
+                self.storage.settings.s3_private_bucket,
+                [f"requests/{media_id}" for media_id in attempted_ids],
+            )
             raise
         await self.db.refresh(note)
         return self._note_response(note, attachments)
 
-    async def note_file(self, request_id: UUID, note_id: UUID, file_id: UUID):
+    async def note_file(self, request_id: UUID, note_id: UUID, file_id: UUID) -> tuple[Media, Any]:
         media = await self.notes.file(request_id, note_id, file_id)
         if media is None:
             raise RequestNotFoundError

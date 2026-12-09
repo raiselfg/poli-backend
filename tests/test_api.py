@@ -1,3 +1,4 @@
+from datetime import timedelta
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 import app.core.config as config_module
 from app.api.dependencies import (
     get_auth_service,
+    get_category_service,
     get_current_session,
     get_media_service,
     get_request_service,
@@ -19,6 +21,7 @@ from app.schemas.user import UserRead
 from app.services.auth import (
     AuthenticationRequiredError,
     AuthService,
+    CurrentSession,
     InvalidCredentialsError,
     LoginAlreadyExistsError,
 )
@@ -210,9 +213,10 @@ async def test_app_settings_control_cookies_and_cors(application):
 async def test_request_file_download_requires_session(client, application, auth_service):
     request_id = uuid4()
     service = AsyncMock()
-    service.file.return_value = SimpleNamespace(
-        original_name="drawing.pdf", mime_type="application/pdf"
-    ), BytesIO(b"drawing")
+    service.file.return_value = (
+        SimpleNamespace(original_name="drawing.pdf", mime_type="application/pdf"),
+        BytesIO(b"drawing"),
+    )
     application.dependency_overrides[get_request_service] = lambda: service
     auth_service.verify_session.side_effect = AuthenticationRequiredError()
 
@@ -228,7 +232,8 @@ async def test_media_requires_nonblank_alt(client, application):
     for alt in (None, "", "   "):
         body = {} if alt is None else {"alt": alt}
         response = await client.post(
-            "/api/v1/admin/media", data=body,
+            "/api/v1/admin/media",
+            data=body,
             files={"file": ("image.png", b"image", "image/png")},
         )
         assert response.status_code == 422
@@ -284,3 +289,32 @@ async def test_requests_summary_endpoint(client, application, auth_service):
     assert authenticated.status_code == 200
     assert authenticated.json()["new"] == 2
     service.summary.assert_awaited_once()
+
+
+async def test_admin_204_preserves_session_cookie_refresh(client, application, auth_service):
+    token = new_token()
+    user = UserRead(id=uuid4(), login="User", created_at=utc_now())
+    auth_service.verify_session.return_value = CurrentSession(
+        user=user, session_expires_at=utc_now() + timedelta(hours=1)
+    )
+    category_service = AsyncMock()
+    application.dependency_overrides[get_category_service] = lambda: category_service
+
+    response = await client.delete(
+        f"/api/v1/admin/categories/{uuid4()}",
+        headers={**HEADERS, "Cookie": f"__Host-session={token}"},
+    )
+    assert response.status_code == 204
+    assert f"__Host-session={token}" in response.headers["set-cookie"]
+
+
+async def test_upload_body_limit_trailing_slash(client, application):
+    application.dependency_overrides[get_current_session] = lambda: object()
+    application.dependency_overrides[get_media_service] = lambda: AsyncMock()
+
+    response = await client.post(
+        "/api/v1/admin/media/",
+        headers={"Content-Length": str(12 * 1024 * 1024)},
+        content=b"small",
+    )
+    assert response.status_code == 413

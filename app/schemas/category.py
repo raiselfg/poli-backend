@@ -2,10 +2,34 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
-Slug = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
-Title = Annotated[str, Field(min_length=1, max_length=160)]
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Title must not be blank")
+    return value
+
+
+def _unique_media_ids(value: list[UUID]) -> list[UUID]:
+    if len(value) != len(set(value)):
+        raise ValueError("Media IDs must be unique")
+    return value
+
+
+Slug = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=120, pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$"),
+]
+Title = Annotated[str, StringConstraints(min_length=1, max_length=160), AfterValidator(_not_blank)]
+MediaIds = Annotated[list[UUID], AfterValidator(_unique_media_ids)]
 
 
 class CategoryImageVariant(BaseModel):
@@ -15,8 +39,6 @@ class CategoryImageVariant(BaseModel):
 
 
 class CategoryImage(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     id: UUID
     url: str
     alt: str | None
@@ -48,21 +70,7 @@ class CategoryCreate(BaseModel):
     description: str = ""
     is_published: bool = False
     sort_order: int = Field(default=0, ge=0)
-    media_ids: list[UUID] = Field(default_factory=list, alias="mediaIds")
-
-    @field_validator("title")
-    @classmethod
-    def title_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Title must not be blank")
-        return value
-
-    @field_validator("media_ids")
-    @classmethod
-    def media_not_repeated(cls, value: list[UUID]) -> list[UUID]:
-        if len(value) != len(set(value)):
-            raise ValueError("Media IDs must be unique")
-        return value
+    media_ids: MediaIds = Field(default_factory=list, alias="mediaIds")
 
 
 class CategoryUpdate(BaseModel):
@@ -73,27 +81,13 @@ class CategoryUpdate(BaseModel):
     description: str | None = None
     is_published: bool | None = None
     sort_order: Annotated[int, Field(ge=0)] | None = None
-    media_ids: list[UUID] | None = Field(default=None, alias="mediaIds")
+    media_ids: MediaIds | None = Field(default=None, alias="mediaIds")
 
     @field_validator("slug", "title", "description", "is_published", "sort_order", "media_ids")
     @classmethod
     def reject_null(cls, value):
         if value is None:
             raise ValueError("Null is not allowed")
-        return value
-
-    @field_validator("title")
-    @classmethod
-    def title_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Title must not be blank")
-        return value
-
-    @field_validator("media_ids")
-    @classmethod
-    def media_not_repeated(cls, value: list[UUID]) -> list[UUID]:
-        if len(value) != len(set(value)):
-            raise ValueError("Media IDs must be unique")
         return value
 
 
